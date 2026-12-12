@@ -96,11 +96,33 @@ dependencies {
 
     // The full mod includes API 7.3.0. We also use DH core (Config and LodUtil).
     implementation "maven.modrinth:distanthorizons:${dh_version}-${minecraft_version}"
-    runtimeOnly "maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge"
-    runtimeOnly "maven.modrinth:iris:1.8.12+1.21.1-neoforge"
-//    runtimeOnly 'cam72cam.universalmodcore:UniversalModCore:1.20.1-forge-1.2.3-8ec6ff1'
-//    runtimeOnly 'trackapi:TrackAPI:1.20.1-forge-1.2'
-//    runtimeOnly files('libs/ImmersiveRailroading-1.20.1-forge-1.10.0-3d30827.jar')
+    // LT pre228 targets Sodium 0.8 internals. Never mix the local pair with Sodium 0.6.
+    def useDetailMods = providers.gradleProperty('localDetailMods').getOrElse('true').toBoolean()
+    def localSodium = file('libs/sodium-neoforge-0.8.13-beta.1+mc1.21.1.jar')
+    def localIris = file('libs/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar')
+    if (useDetailMods) {
+        localRuntime fileTree(dir: 'libs', includes: [
+                'CreativeCore*1.21.1.jar', 'LittleTiles*1.21.1.jar', 'ImmersiveRailroading-1.21.1-neoforge-*.jar',
+                'UniversalModCore-1.21.1-neoforge-*.jar', 'TrackAPI-1.21.1-neoforge-*.jar'
+        ], excludes: ['*-sources.jar', '*-javadoc.jar'])
+        if (localSodium.isFile()) {
+            // Userdev sees the service wrapper's mod id first and drops the real nested
+            // Sodium mod as a duplicate. Keep its services and JarJar metadata intact.
+            def sodiumDev = tasks.register('sodiumDev', Jar) {
+                archiveFileName = 'sodium-service-dev.jar'
+                destinationDirectory = layout.buildDirectory.dir('localRuntime')
+                from(zipTree(localSodium)) {
+                    exclude 'META-INF/neoforge.mods.toml', 'META-INF/MANIFEST.MF'
+                }
+                manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'sodium_service')
+            }
+            localRuntime files(sodiumDev)
+            if (localIris.isFile()) localRuntime files(localIris)
+        }
+    } else {
+        localRuntime "maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge"
+        localRuntime "maven.modrinth:iris:1.8.12+1.21.1-neoforge"
+    }
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
@@ -111,7 +133,7 @@ tasks.withType(ProcessResources).configureEach {
     var replaceProperties = [
             minecraft_version      : minecraft_version,
             minecraft_version_range: minecraft_version_range,
-            neo_version            : neo_version,
+            neo_version            : neo_min_version,
             dh_version_range       : dh_version_range,
             loader_version_range   : loader_version_range,
             mod_id                 : mod_id,
@@ -157,5 +179,18 @@ tasks.register('detailSmoke', JavaExec) {
     dependsOn testClasses
     workingDir = layout.buildDirectory.get().asFile
     classpath = sourceSets.test.output + sourceSets.main.output + sourceSets.main.compileClasspath
+    if (providers.gradleProperty('checkLiveFormat').getOrElse('false').toBoolean()) {
+        classpath += fileTree(dir: 'libs', includes: ['LittleTiles*1.21.1.jar', 'CreativeCore*1.21.1.jar'])
+        systemProperty 'belod.checkLiveFormat', 'true'
+    }
+    mainClass = 'com.deepseasaltyfish.BeLodCompat.detail.DetailSmoke'
+}
+
+tasks.register('detailDiagnosticsSmoke', JavaExec) {
+    mustRunAfter 'detailSmoke' // Both use the same Log4j output directory on Windows.
+    dependsOn testClasses
+    workingDir = layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.output + sourceSets.main.output + sourceSets.main.compileClasspath
+    systemProperty 'belod.checkDiagnostics', 'true'
     mainClass = 'com.deepseasaltyfish.BeLodCompat.detail.DetailSmoke'
 }

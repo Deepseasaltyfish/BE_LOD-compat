@@ -15,6 +15,7 @@ import com.seibel.distanthorizons.core.config.Config;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -30,6 +31,8 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.concurrent.ConcurrentHashMap;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 @EventBusSubscriber(modid = BeLodCompat.MODID)
 public class ChunkEventHandler {
@@ -67,8 +70,14 @@ public class ChunkEventHandler {
     @SubscribeEvent
     @OnlyIn(Dist.CLIENT)
     public static void onClientDisconnect(ClientPlayerNetworkEvent.LoggingOut event) {
-        DetailStore.clear();
-        if (ModConfigs.Session.DETAILS) return;
+        WorldPathUtil.setCachedServerIp(null);
+        pendingLevel = null;
+        pendingDimName = null;
+        remoteLoggedIn = remoteIdentified = false;
+        if (ModConfigs.Session.DETAILS) {
+            if (Minecraft.getInstance().getSingleplayerServer() == null) DetailStore.clear();
+            return;
+        }
         IRBlockDataCache.clearAll();
         LTBlockDataCache.clearAll();
         levelDbMap.values().forEach(DatabaseManager::close);
@@ -80,8 +89,12 @@ public class ChunkEventHandler {
     public static void onWorldUnload(LevelEvent.Unload event) {
         Level level = (Level) event.getLevel();
         String dimName = level.dimension().location().toString();
-        DetailStore.unload(dimName);
-        if (ModConfigs.Session.DETAILS) return;
+        if (ModConfigs.Session.DETAILS) {
+            // Integrated server and client share the same store. Only the server owns its lifetime.
+            if (!level.isClientSide() || remoteLoggedIn) DetailStore.unload(dimName);
+            if (pendingLevel == level) pendingLevel = null;
+            return;
+        }
         Path dbFile = levelDbMap.remove(dimName);
         if (dbFile != null) {
             DatabaseManager.close(dbFile);
@@ -114,6 +127,21 @@ public class ChunkEventHandler {
         }
     }
 
+    private static boolean remoteLoggedIn, remoteIdentified;
+
+    private static void openDetails(Level level) {
+        if (!ModConfigs.Session.PERSIST) return;
+        String dim = level.dimension().location().toString();
+        Path root = WorldPathUtil.getWorldRootPath(level);
+        if (!level.isClientSide()) root = root.resolve("belodcompat");
+        // Include namespace and full path, without treating either as a filesystem component.
+        String name = UUID.nameUUIDFromBytes(dim.getBytes(StandardCharsets.UTF_8)).toString();
+        // Retain only vanilla's asynchronous scanner, never a Level or a live chunk.
+        var scanner = level instanceof ServerLevel server && !server.getServer().isDedicatedServer()
+                ? server.getChunkSource().chunkScanner() : null;
+        DetailStore.forLevel(dim).open(root.resolve("details").resolve(name + ".db"), scanner);
+    }
+
     private static Level pendingLevel = null;
     private static String pendingDimName = null;
     private static final ConcurrentHashMap<String, Path> levelDbMap = new ConcurrentHashMap<>();
@@ -121,8 +149,15 @@ public class ChunkEventHandler {
     @SubscribeEvent
     public static void onLevelLoad(LevelEvent.Load event) {
         Level level = (Level) event.getLevel();
-        if (ModConfigs.Session.DETAILS) return;
         if (!level.isClientSide() && level.getServer() == null) return;
+        if (ModConfigs.Session.DETAILS) {
+            if (!level.isClientSide()) openDetails(level);
+            else if (Minecraft.getInstance().getSingleplayerServer() == null) {
+                if (remoteIdentified) openDetails(level);
+                else if (!remoteLoggedIn) pendingLevel = level;
+            }
+            return;
+        }
 
         if (level.isClientSide() && Minecraft.getInstance().getSingleplayerServer() == null) {
             pendingLevel = level;
@@ -141,10 +176,6 @@ public class ChunkEventHandler {
     @SubscribeEvent
     @OnlyIn(Dist.CLIENT)
     public static void onClientLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
-        if (ModConfigs.Session.DETAILS) {
-            checkDhCompressionMode();
-            return;
-        }
         String sanitizedIp;
         java.net.SocketAddress remoteAddr = event.getConnection().getRemoteAddress();
         if (remoteAddr instanceof java.net.InetSocketAddress) {
@@ -155,6 +186,17 @@ public class ChunkEventHandler {
             sanitizedIp = ip.replace(':', '_').replace('/', '_').replace('\\', '_');
         } else {
             sanitizedIp = "singleplayer_local";//will not be used truly
+        }
+        if (ModConfigs.Session.DETAILS) {
+            remoteLoggedIn = Minecraft.getInstance().getSingleplayerServer() == null;
+            remoteIdentified = remoteLoggedIn && remoteAddr instanceof java.net.InetSocketAddress;
+            if (remoteIdentified) {
+                WorldPathUtil.setCachedServerIp(sanitizedIp);
+                if (pendingLevel != null) openDetails(pendingLevel);
+            }
+            pendingLevel = null;
+            checkDhCompressionMode();
+            return;
         }
         WorldPathUtil.setCachedServerIp(sanitizedIp);
 

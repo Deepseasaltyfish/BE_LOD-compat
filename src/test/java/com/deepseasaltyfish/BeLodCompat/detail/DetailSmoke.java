@@ -1,0 +1,522 @@
+package com.deepseasaltyfish.BeLodCompat.detail;
+
+import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.*;
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
+import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBlockModelOverrideEvent;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiEventParam;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.BufferQuad;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.ColumnModel;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodQuadBuilder;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.ColumnRenderBufferBuilder;
+import com.seibel.distanthorizons.core.dataObjects.render.textures.BlockFaceTexture;
+import com.seibel.distanthorizons.core.dataObjects.render.textures.BlockRenderSet;
+import com.seibel.distanthorizons.core.pos.DhSectionPos;
+import com.seibel.distanthorizons.core.util.RenderDataPointUtil;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.ListTag;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.concurrent.TimeUnit;
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.List;
+
+/** No game, assets or world necessary. Uses real DH quads and builder; substitutes the level and atlas. */
+public final class DetailSmoke {
+    private static final String DIMENSION = "minecraft:overworld";
+    private static final int RED = 0xffff0000, BLUE = 0x800000ff;
+    private static final BlockPos POS = new BlockPos(-65, -63, -1);
+    private static final DetailStore STORE;
+    static {
+        ModConfigs.detailDebugColors = Boolean.getBoolean("belod.checkDiagnostics");
+        STORE = DetailStore.forLevel(DIMENSION);
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private static CompoundTag tiles(String state, int[]... arrays) {
+        CompoundTag root = new CompoundTag(), content = new CompoundTag(), tiles = new CompoundTag();
+        ListTag list = new ListTag();
+        for (int[] a : arrays) list.add(new IntArrayTag(a));
+        tiles.put(state, list);
+        content.put("tiles", tiles);
+        root.put("content", content);
+        return root;
+    }
+
+    private static CompoundTag rail(float h, String bed) {
+        CompoundTag root = new CompoundTag(), data = new CompoundTag();
+        data.putFloat("height", h);
+        data.putFloat("railHeight", 0.99f);
+        if (bed != null) {
+            CompoundTag info = new CompoundTag(), settings = new CompoundTag(), item = new CompoundTag();
+            item.putString("id", bed);
+            settings.put("bedItem", item);
+            info.put("settings", settings);
+            data.put("info", info);
+        }
+        root.put("instanceData", data);
+        return root;
+    }
+
+    private static Field field(String name) throws Exception {
+        Field f = LodQuadBuilder.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    private static IClientLevelWrapper level() {
+        return (IClientLevelWrapper)Proxy.newProxyInstance(DetailSmoke.class.getClassLoader(),
+                new Class[]{IClientLevelWrapper.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getDimensionName" -> DIMENSION;
+                    case "getMinHeight" -> -64;
+                    case "getShade" -> 1f;
+                    default -> throw new AssertionError("Unexpected level read: " + method);
+                });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<BufferQuad> draw(boolean lt, int height, boolean transparent) throws Exception {
+        var constructor = LodQuadBuilder.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        var builder = constructor.newInstance();
+        field("doTransparency").setBoolean(builder, true);
+        DetailRenderer.drawRun(builder, level(), lt, true, true, (short)63, (short)1, (short)63, (short)height,
+                POS.getX(), POS.getZ(), 0xff123456, (byte)0, (byte)15, (byte)0, 1, 1, (m, l, textures) -> {
+                    int[] base = new int[6];
+                    Arrays.fill(base, -1);
+                    return new DetailMaterials.Surface(null, (byte)1, new short[]{1, 2, 3, 4, 5, 6}, base, 0);
+                });
+        return (List<BufferQuad>)field(transparent ? "transparentModelQuads" : "opaqueModelQuads").get(builder);
+    }
+
+    private static void marker(String id, int expected) {
+        var state = (IBlockStateWrapper)Proxy.newProxyInstance(DetailSmoke.class.getClassLoader(),
+                new Class[]{IBlockStateWrapper.class}, (p, method, args) -> id);
+        var param = new DhApiBlockModelOverrideEvent.EventParam(state);
+        new DetailModelEvent().onBlockModelOverridden(new DhApiEventParam<>(param));
+        check(!param.getKeepBlockModel() && param.getAddedQuads().size() == 1
+                && param.getAddedQuads().getFirst().yByCorner[0] * 256 == expected, "marker: " + id);
+    }
+
+    // A method signature check alone would not detect a moved field read or renamed @Local.
+    private static void textureHook() throws Exception {
+        ClassNode owner = new ClassNode();
+        try (var in = ColumnRenderBufferBuilder.class.getResourceAsStream("ColumnRenderBufferBuilder.class")) {
+            new ClassReader(in).accept(owner, ClassReader.SKIP_FRAMES);
+        }
+        var build = owner.methods.stream().filter(m -> m.name.equals("makeLodRenderData")).findFirst().orElseThrow();
+        int count = 0;
+        for (var op : build.instructions) {
+            if (!(op instanceof FieldInsnNode field) || !field.owner.equals(Type.getInternalName(BlockRenderSet.class))
+                    || !field.name.equals("faceTileIds") || !field.desc.equals("[S")) continue;
+            count++;
+            int index = build.instructions.indexOf(op);
+            for (String name : List.of("faceSet", "modelSet", "data", "relX", "relZ")) {
+                String desc = switch (name) {
+                    case "data" -> "J";
+                    case "relX", "relZ" -> "I";
+                    default -> Type.getDescriptor(BlockRenderSet.class);
+                };
+                check(build.localVariables.stream().anyMatch(v -> v.name.equals(name) && v.desc.equals(desc)
+                        && build.instructions.indexOf(v.start) <= index && build.instructions.indexOf(v.end) > index),
+                        "DH box texture local " + name);
+            }
+        }
+        check(count == 1, "DH faceTileIds access");
+    }
+
+    private static void boxTextures() {
+        short[] missing = {88, 88, 88, 88, 88, 88}, stone = {1, 2, 3, 4, 5, 6};
+        var level = level();
+        var state = "littletiles:tiles_rendered_STATE_{waterlogged:false}";
+        var material = new Material("minecraft:stone", RED);
+        var red = tiles(material.state(), new int[]{RED}, new int[]{0,0,0,0,16,16,16});
+        var blue = tiles(material.state(), new int[]{BLUE}, new int[]{0,0,0,0,16,16,16});
+        DetailRenderer.Surfaces atlas = (m, l, textures) -> {
+            check(textures && m.equals(material), "paint and texture must use the same sample");
+            return new DetailMaterials.Surface(null, (byte)1, stone, new int[6], 0);
+        };
+        long point = RenderDataPointUtil.createDataPoint(2, 0, RED, 15, 0, 0);
+        for (int d = 0; d <= 3; d++) {
+            long section = DhSectionPos.encode((byte)(DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL + d), d == 0 ? -2 : -1, -1);
+            int relX = d == 0 ? 63 : 63 - (64 >> d);
+            check(DetailRenderer.boxTextures(missing, state, level, section, d, relX, 63, point, atlas) == null,
+                    "no snapshot must not use the missing sprite");
+            STORE.capture(POS, red, true, false);
+            check(DetailRenderer.boxTextures(missing, state, level, section, d, relX, 63, point, atlas) == stone,
+                    "negative coordinates, top of run, opposite corner at detail " + d);
+            check(DetailRenderer.boxTextures(missing, "minecraft:dirt", level, section, d, relX, 63, point, atlas) == missing,
+                    "ordinary DH sets untouched");
+            STORE.remove(POS);
+        }
+        STORE.capture(POS, red, true, false);
+        STORE.capture(POS.west(), red, true, false);
+        STORE.capture(POS.north().west(), blue, true, false);
+        STORE.capture(POS.north(), rail(.25f, "minecraft:gravel"), false, true);
+        check(material.equals(STORE.representative(true, -66, -63, -2, 1)), "plurality beats the corner");
+        check(STORE.representative(false, -66, -63, -2, 1).state().equals("minecraft:gravel"), "ignore other BE type");
+        for (var pos : List.of(POS, POS.west(), POS.north(), POS.north().west())) STORE.remove(pos);
+        var changes = new java.util.HashSet<Long>();
+        STORE.drain(changes::add);
+        check(changes.size() == 2, "refresh budget shared by all layers");
+        STORE.drain(changes::add);
+        check(changes.equals(java.util.Set.of(DhSectionPos.encode((byte)6, -2, -1),
+                DhSectionPos.encode((byte)7, -1, -1), DhSectionPos.encode((byte)8, -1, -1), DhSectionPos.encode((byte)9, -1, -1))), "refresh observed layers");
+    }
+
+    private static void reduction() {
+        var material = new Material("minecraft:stone", RED);
+        var blue = new Material("minecraft:stone", BLUE);
+        var pieces = new TileBuilder(32, 16);
+        for (int x = 0; x < 24; x++) pieces.add(x < 12 ? material : blue, x, 3, 1, x + 1, 5, 32);
+        var joined = pieces.build();
+        check(!joined.approximate() && joined.boxes().size() == 2 && joined.boxes().getFirst().max(0) == 96,
+                "exact adjacent union stops at a paint change");
+        var weighted = new TileBuilder(16, 16);
+        weighted.add(blue, 0, 0, 0, 7, 1, 16);
+        weighted.add(material, 7, 0, 0, 11, 1, 16);
+        weighted.add(material, 12, 0, 0, 16, 1, 16);
+        check(material.equals(weighted.build().representative()), "total volume beats largest fragment");
+        var panel = new TileBuilder(32, 16);
+        for (int z = 0; z < 32; z += 2) for (int x = 0; x < 32; x += 2) {
+            if (x < 12 || x >= 20) panel.add(x < 12 ? material : blue, x, 2, z, x + 1, 3, z + 1);
+        }
+        var bands = panel.build();
+        check(bands.approximate() && bands.boxes().size() == 2 && bands.boxes().getFirst().max(0) == 96
+                && bands.boxes().getLast().min(0) == 160 && bands.boxes().getLast().material().equals(blue)
+                && bands.boxes().stream().allMatch(b -> b.min(1) == 16 && b.max(1) == 24), "8^3 thin panel with gap");
+        var checks = new TileBuilder(16, 16);
+        for (int z = 0; z < 16; z += 2) for (int x = 0; x < 16; x += 2) {
+            if ((x + z) % 4 == 0) checks.add(x < 8 ? material : blue, x, 0, z, x + 1, 1, z + 1);
+        }
+        var low = checks.build();
+        check(low.approximate() && low.boxes().size() == 2 && low.boxes().getLast().min(0) == 128,
+                "4^3 fallback keeps two colors");
+        var noisy = new TileBuilder(16, 16);
+        for (int i = 0; i < 64; i++) {
+            int x = i % 4 * 4, y = i / 4 % 4 * 4, z = i / 16 * 4;
+            noisy.add(new Material("minecraft:stone", RED + i), x, y, z, x + 1, y + 1, z + 1);
+        }
+        var bounded = noisy.build();
+        check(bounded.approximate() && bounded.boxes().size() == 1 && bounded.boxes().getFirst().max(2) == 208,
+                "over budget keeps bounds, not just first boxes");
+    }
+
+    // Optional parity test against the local LittleTiles / CreativeCore jars, without a compile dependency.
+    private static void liveFormat() throws Exception {
+        var type = Class.forName("team.creative.littletiles.common.math.box.LittleBox");
+        var create = type.getMethod("createExtended", int[].class);
+        int[] corners = {3, 7, 1, 5, 2, 6, 0, 4};
+        for (int flag = 0; flag < 24; flag++) {
+            int corner = corners[flag / 3], axis = flag % 3;
+            int offset = (corner & (1 << axis)) == 0 ? 3 : -3;
+            int[] values = {0, 0, 0, 0, 16, 16, 16, Integer.MIN_VALUE | (1 << flag), offset << 16};
+            Object actual = create.invoke(null, (Object)values);
+            Object[] points = (Object[])actual.getClass().getMethod("getTiltedCorners").invoke(actual);
+            var tilt = Tilt.decode(values, 1, 16);
+            for (int i = 0; i < 8; i++) for (int a = 0; a < 3; a++) {
+                float coord = points[i].getClass().getField("xyz".substring(a, a + 1)).getFloat(points[i]);
+                check(tilt.coordinate(corners[i], a) == coord * 16, "LT corner mapping " + flag);
+            }
+        }
+        System.out.println("LittleTiles parity: 24 corner offsets passed");
+    }
+
+    private static Tiles transformed() throws Exception {
+        // Lower east top corners EUN/EUS by 16/16. Signed offsets are high half first.
+        int[] slope = {0,0,0,0,16,16,16, 0x80000012, 0xfff0fff0};
+        var tag = tiles("minecraft:stone", new int[]{RED}, slope);
+        var tiles = DetailSnapshot.readTiles(tag);
+        var box = tiles.boxes().getFirst();
+        check(!tiles.approximate() && box.tilt() != null && box.tilt().coordinate(3, 1) == 0
+                && box.tilt().coordinate(7, 1) == 0 && box.tilt().coordinate(2, 1) == 256, "signed corner offsets");
+        var live = new TileBuilder(16);
+        live.addArray(box.material(), Arrays.copyOfRange(slope, 1, slope.length), 0);
+        check(live.build().equals(tiles), "NBT and live transform parity");
+        STORE.capture(POS, tag, true, false);
+        var drawn = draw(true, 1, false);
+        check(drawn.size() == 8 && drawn.stream().allMatch(q -> q.color == RED && q.textureTileId > 0),
+                "wedge: 3 pairs + 2 triangles; collapsed east face omitted");
+        STORE.remove(POS);
+        var first = BoxFace.UP.quad(box, 0);
+        slope[7] |= 1 << 25;
+        var flipped = DetailSnapshot.readTiles(tiles("minecraft:stone", slope)).boxes().getFirst();
+        check(!Arrays.equals(first.cornerPositions, BoxFace.UP.quad(flipped, 0).cornerPositions), "flipped diagonal");
+        slope[8] = 1 << 16;
+        check(DetailSnapshot.readTiles(tiles("minecraft:stone", slope)).approximate(), "external control point fallback");
+        check(DetailSnapshot.readTiles(tiles("minecraft:stone", Arrays.copyOf(slope, 8))).approximate(), "truncated tilt");
+        var budget = new TileBuilder(64);
+        for (int i = 0; i < 32; i++) budget.add(box.material(), i * 2, 0, 0, i * 2 + 1, 16, 1);
+        check(budget.build().boxes().size() == 32, "32 distinct slats retained by default");
+        return tiles;
+    }
+
+    private static void persistence(Tiles slope) throws Exception {
+        var rail = new Rail(8, 120, "minecraft:gravel", POS.east());
+        var empty = new Tiles(List.of(), null, false);
+        for (DetailSnapshot value : List.of(slope, rail, empty)) {
+            byte[] bytes = SnapshotCodec.encode(value);
+            check(value.equals(SnapshotCodec.decode(bytes)), "codec round trip");
+            try {
+                SnapshotCodec.decode(Arrays.copyOf(bytes, bytes.length - 1));
+                throw new AssertionError("truncated payload accepted");
+            } catch (IOException expected) { }
+        }
+        var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "detail-smoke-");
+        var file = dir.resolve("test.db");
+        var writer = new DetailStore();
+        writer.open(file);
+        writer.publish(POS, empty);
+        writer.publish(POS, slope);
+        writer.publish(POS.above(), rail);
+        writer.publish(POS.above(2), slope);
+        writer.close().get(10, TimeUnit.SECONDS);
+        check(Files.size(file) > 0, "database actually written");
+        var reader = new DetailStore();
+        reader.open(file);
+        reader.get(-65, -63, -1);
+        reader.remove(POS.above());
+        reader.publish(POS.above(2), empty);
+        awaitSnapshot(reader, slope);
+        check(reader.get(-65, -62, -1) == null && empty.equals(reader.get(-65, -61, -1)), "live edits win over late reads");
+        var changes = new java.util.HashSet<Long>();
+        reader.drain(changes::add);
+        check(changes.contains(DhSectionPos.encode((byte)6, -2, -1)), "restore triggers mesh refresh");
+        reader.close().get(10, TimeUnit.SECONDS);
+        var reopened = new DetailStore();
+        reopened.open(file);
+        awaitSnapshot(reopened, slope);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!reopened.contains(POS.above(2).asLong()) && System.nanoTime() < until) Thread.sleep(10);
+        reopened.close().get(10, TimeUnit.SECONDS);
+        check(reopened.get(-65, -62, -1) == null && empty.equals(reopened.get(-65, -61, -1)), "delete persisted and whole chunk restored");
+        // Force eviction and immediately rebuild the same mesh. The old 10 s recent-read
+        // filter hid the required row here even though it was present on disk.
+        var tiny = new DetailStore(1300);
+        tiny.open(file);
+        for (int round = 0; round < 3; round++) {
+            awaitSnapshot(tiny, slope);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (tiny.reading(POS.asLong()) && System.nanoTime() < deadline) Thread.sleep(5);
+            var repaired = new java.util.ArrayList<Long>();
+            tiny.drain(k -> { throw new AssertionError("disk restore fanned out to neighbours"); }, repaired::add);
+            check(repaired.equals(List.of(DhSectionPos.encode((byte)6, -2, -1))), "one repair per cold chunk");
+            check(tiny.get(-65, -62, -1) == null && !tiny.reading(POS.asLong()), "known absent row does not poll disk");
+            tiny.publish(POS.east(32 + round * 16), slope);
+            tiny.publish(POS.east(128 + round * 16), slope);
+            check(!tiny.contains(POS.asLong()), "test forced whole chunk eviction");
+        }
+        tiny.close().get(10, TimeUnit.SECONDS);
+        Files.delete(file);
+        Files.delete(dir);
+    }
+
+    private static void awaitSnapshot(DetailStore store, Tiles expected) throws Exception {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (store.get(-65, -63, -1) == null && System.nanoTime() < until) Thread.sleep(10);
+        check(expected.equals(store.get(-65, -63, -1)), "asynchronous database read");
+    }
+
+    private static void savedChunk() throws Exception {
+        var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "saved-chunk-");
+        var file = dir.resolve("test.db");
+        var root = new CompoundTag();
+        var list = new ListTag();
+        for (BlockPos pos : List.of(POS, POS.above(), POS.east())) {
+            var tag = tiles("minecraft:stone", new int[]{0,0,0,0,16,8,16});
+            tag.putString("id", "littletiles:tiles");
+            tag.putInt("x", pos.getX()); tag.putInt("y", pos.getY()); tag.putInt("z", pos.getZ());
+            list.add(tag);
+        }
+        root.put("block_entities", list);
+        var scans = new java.util.concurrent.atomic.AtomicInteger();
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var wait = new java.util.concurrent.CompletableFuture<Void>();
+        var store = new DetailStore();
+        store.open(file, (chunk, visitor) -> {
+            scans.incrementAndGet();
+            root.acceptAsRoot(visitor);
+            started.countDown();
+            return wait;
+        });
+        store.representative(true, -66, -63, -2, 1);
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (store.reading(POS.asLong()) && System.nanoTime() < limit) Thread.sleep(5);
+        check(scans.get() == 0, "no region scan from coarse sampling");
+        for (int i = 0; i < 100; i++) store.model(-65, -63, -1);
+        check(started.await(5, TimeUnit.SECONDS), "cold model requests vanilla scan");
+        var live = new Tiles(List.of(), null, false);
+        store.publish(POS.above(), live);
+        wait.complete(null);
+        awaitSnapshot(store, DetailSnapshot.readTiles(list.getCompound(0)));
+        check(live.equals(store.get(-65, -62, -1)), "live data wins over saved scan");
+        check(!store.contains(POS.east().asLong()), "reject out of chunk block entities");
+        store.close().get(10, TimeUnit.SECONDS);
+        var restored = new DetailStore();
+        restored.open(file, (chunk, visitor) -> {
+            scans.incrementAndGet();
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        });
+        restored.model(-65, -63, -1);
+        awaitSnapshot(restored, DetailSnapshot.readTiles(list.getCompound(0)));
+        restored.close().get(10, TimeUnit.SECONDS);
+        check(scans.get() == 1, "persisted scan does not re-read region");
+        Files.delete(file);
+        Files.delete(dir);
+    }
+
+    private static void sharedCache() {
+        var cache = new SnapshotCache(16L << 20, key -> { throw new AssertionError("duplicate snapshots evicted"); });
+        var stone = tiles("minecraft:stone", new int[]{RED}, new int[]{0,0,0,0,16,8,16});
+        var red = DetailSnapshot.readTiles(stone);
+        cache.put(POS.asLong(), red);
+        for (int i = 1; i <= 65536; i++) {
+            long key = BlockPos.asLong(-65 - i % 256, -63 + i / 65536, -1 - (i / 256) % 256);
+            check(cache.put(key, DetailSnapshot.readTiles(stone)) == red, "equal geometry shares one palette entry");
+        }
+        var blue = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{BLUE}, new int[]{0,0,0,0,16,8,16}));
+        cache.put(POS.asLong(), blue);
+        check(cache.get(POS.asLong(), true) == blue && cache.get(POS.west().asLong(), true) == red, "paint not aliased");
+        cache.remove(POS.asLong());
+        check(cache.get(POS.asLong(), true) == null && cache.get(POS.west().asLong(), true) == red, "independent eviction");
+        System.out.println("Shared cache: " + cache.stats());
+        var collisions = new SnapshotCache(1 << 20, key -> { throw new AssertionError("unexpected eviction"); });
+        // Include packed zero, negative heights, replacement, growth and deleted probe chains.
+        for (int cycle = 0; cycle < 3; cycle++) {
+            for (int i = -1024; i < 1024; i++) collisions.put(BlockPos.asLong(0, i, 0), red);
+            for (int i = -1024; i < 1024; i += 2) collisions.remove(BlockPos.asLong(0, i, 0));
+            for (int i = -1024; i < 1024; i++) {
+                check(collisions.get(BlockPos.asLong(0, i, 0), true) == ((i & 1) == 0 ? null : red), "deleted probe chain");
+            }
+            for (int i = -1023; i < 1024; i += 2) collisions.remove(BlockPos.asLong(0, i, 0));
+        }
+    }
+
+    private static void diagnostics() throws Exception {
+        var tag = tiles("minecraft:stone", new int[]{0,0,0,0,16,8,16});
+        var exact = DetailSnapshot.readTiles(tag);
+        STORE.publish(POS, exact);
+        STORE.publish(POS.above(), new Tiles(exact.boxes(), exact.representative(), true));
+        var quads = draw(true, 3, false);
+        check(quads.size() == 18, "diagnostic model count");
+        for (var q : quads) {
+            int expected = switch (q.y) { case 1 -> 0xff25ef78; case 2 -> 0xffffae00; default -> 0xffff3020; };
+            check(q.color == expected && q.textureTileId == 0, "diagnostic color for " + q.y);
+        }
+        var state = (IBlockStateWrapper)Proxy.newProxyInstance(DetailSmoke.class.getClassLoader(),
+                new Class[]{IBlockStateWrapper.class}, (p, m, args) -> "littletiles:tiles");
+        var event = new com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBlockColorOverrideEvent.EventParam();
+        event.update(level(), null, state, null, 0, 0, 0, POS.getX(), POS.getY(), POS.getZ());
+        DetailMaterials.representativeColor(event);
+        check(event.getColorAsInt() == 0xff2de1ff, "DH model-disabled column");
+        System.out.println("Detail diagnostics passed: exact, approximate, missing, DH cube");
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (ModConfigs.Session.DEBUG_COLORS) {
+            diagnostics();
+            return;
+        }
+        if (Boolean.getBoolean("belod.checkLiveFormat")) liveFormat();
+        sharedCache();
+        savedChunk();
+        persistence(transformed());
+        textureHook();
+        check(DetailMaterials.missingSprite(BlockFaceTexture.createErrorGridTexture())
+                && !DetailMaterials.missingSprite(BlockFaceTexture.createTexture(2, 2, new int[]{RED, BLUE, BLUE, RED})),
+                "only filter DH's actual error grid");
+        reduction();
+        var target = Arrays.stream(ColumnModel.class.getDeclaredMethods()).filter(m -> m.getName().equals("addModelQuadsToBuilder")).findFirst().orElseThrow();
+        var mixin = Class.forName("com.deepseasaltyfish.BeLodCompat.chunk.mixins.client.MixinColumnModel");
+        var handler = Arrays.stream(mixin.getDeclaredMethods()).filter(m -> m.getName().equals("belod$draw")).findFirst().orElseThrow();
+        check(handler.getParameterCount() == target.getParameterCount() + 1 && Arrays.equals(target.getParameterTypes(),
+                Arrays.copyOf(handler.getParameterTypes(), target.getParameterCount())), "DH mixin descriptor");
+        marker("littletiles:tiles_STATE_{waterlogged:false}", 119);
+        marker("immersiverailroading:block_rail_gag", 137);
+        int[] red = {RED};
+        var tag = tiles("minecraft:oak_log[axis=x]", red, new int[]{77,0,0,0,16,8,16},
+                new int[]{BLUE}, new int[]{77,0,8,0,2,16,2}, new int[]{0}, new int[]{0,4,8,0,6,16,16});
+        var child = tiles("minecraft:stone", new int[]{-1}, new int[]{0,8,8,8,10,16,10});
+        var children = new ListTag();
+        children.add(child.getCompound("content"));
+        tag.getCompound("content").put("children", children);
+        for (int grid : new int[]{16, 32, 64, 256}) {
+            if (grid != 16) tag.putInt("grid", grid);
+            Tiles t = DetailSnapshot.readTiles(tag);
+            check(t.boxes().size() == 3 && t.representative().state().endsWith("[axis=x]"), "colors/children");
+            check(t.boxes().getFirst().max(1) == 8 * 256 / grid, "grid");
+            for (BoxFace face : BoxFace.ALL) check(face.quad(t.boxes().getFirst()).shadeDirection == face.direction, "normal " + face);
+        }
+        tag.remove("grid");
+        STORE.capture(POS, tag, true, false);
+        red[0] = -1;
+        STORE.capture(POS, new CompoundTag(), true, false);
+        STORE.capture(POS.above(2), child, true, false);
+        STORE.capture(POS.above(3), tiles("minecraft:stone"), true, false);
+        var opaque = draw(true, 4, false);
+        var alpha = draw(true, 4, true);
+        check(opaque.size() == 24 && alpha.size() == 6, "mixed run: " + opaque.size() + "/" + alpha.size());
+        check(opaque.stream().filter(q -> q.y == 1 && q.color == RED).count() == 6, "red snapshot");
+        check(opaque.stream().filter(q -> q.y == 2 && q.color == 0xff123456).count() == 6, "missing cell");
+        check(opaque.stream().filter(q -> q.y == 3 && q.color == -1).count() == 6, "white child");
+        check(alpha.stream().allMatch(q -> q.y == 1 && q.color == BLUE && q.textureTileId > 0), "blue alpha");
+        var dense = new int[ModConfigs.Session.MAX_BOXES + 2][];
+        dense[0] = new int[]{RED};
+        Arrays.fill(dense, 1, dense.length, new int[]{0,0,0,0,1,1,1});
+        var coarse = DetailSnapshot.readTiles(tiles("minecraft:stone", dense));
+        check(!coarse.approximate() && coarse.boxes().size() == 1, "duplicate boxes");
+        var halves = tiles("minecraft:stone", new int[]{RED}, new int[]{0,0,0,0,8,16,16}, new int[]{0,8,0,0,16,16,16});
+        STORE.capture(POS, halves, true, false);
+        check(draw(true, 1, false).size() == 10, "covered interior faces");
+        STORE.remove(POS);
+        var gag = rail(.375f, null);
+        var parent = new CompoundTag();
+        parent.putInt("X", 1);
+        gag.getCompound("instanceData").put("parent", parent);
+        STORE.capture(POS, gag, false, false);
+        var data = (Rail)STORE.get(-65, -63, -1);
+        check(data.top() == 96 && data.parent().equals(POS.east()), "gag position and height");
+        STORE.bed(data, -65, -1);
+        STORE.drain(k -> {});
+        var main = rail(.5f, "minecraft:gravel");
+        var replaced = new CompoundTag();
+        replaced.putFloat("height", .125f);
+        main.getCompound("instanceData").put("replaced", replaced);
+        STORE.capture(POS.east(), main, false, true);
+        check(STORE.bed(data, -65, -1).state().equals("minecraft:gravel"), "late parent");
+        var reloads = new java.util.HashSet<Long>();
+        STORE.drain(reloads::add);
+        check(reloads.contains(DhSectionPos.encode((byte)6, -2, -1)), "negative section refresh");
+        check(((Rail)STORE.get(-64, -63, -1)).top() == 32, "replaced height");
+        check(Rail.read(rail(0, null), POS, true, null).top() == 1, "zero bed");
+        check(Rail.read(rail(-.25f, null), POS, true, null).bottom() == 64, "inverted bed");
+        var emptyBed = rail(.125f, null);
+        var update = new CompoundTag();
+        update.put("renderBed", new CompoundTag());
+        emptyBed.put("umcUpdate", update);
+        check(STORE.bed(Rail.read(emptyBed, POS, true, null), -65, -1) == null, "empty UMC stack");
+        var bed = draw(false, 1, false);
+        check(bed.size() == 6 && bed.stream().filter(q -> q.direction == BoxFace.EAST.direction)
+                .allMatch(q -> q.modelQuad.cornerPositions[1] == 32), "exposed rail side");
+        STORE.capture(POS.east(), rail(.375f, "minecraft:gravel"), false, true);
+        check(draw(false, 1, false).size() == 5, "flush rail sides");
+        STORE.remove(POS);
+        STORE.remove(POS.east());
+        STORE.drain(k -> {});
+        boxTextures();
+        System.out.println("Detail smoke passed: SQLite, transforms, DH hooks, coarse textures, markers, grids, winding, merged runs, ARGB, reduction, rails and refresh");
+    }
+}

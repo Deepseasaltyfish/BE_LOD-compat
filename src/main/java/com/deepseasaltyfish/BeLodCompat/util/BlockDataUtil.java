@@ -1,6 +1,7 @@
 package com.deepseasaltyfish.BeLodCompat.util;
 
 import com.deepseasaltyfish.BeLodCompat.detail.DetailStore;
+import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot;
 import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.common.cache.IRBlockDataCache;
 import com.deepseasaltyfish.BeLodCompat.common.cache.LTBlockDataCache;
@@ -51,6 +52,12 @@ public class BlockDataUtil {
             case TILES, TILES_RENDERED, RAIL, RAIL_GAG -> id;
             default -> null;
         };
+    }
+
+    public static DetailSnapshot readSavedDetail(CompoundTag tag, BlockPos pos) {
+        String id = supportedEntityId(tag.getString("id"));
+        if (id == null) return null;
+        return isLtState(id) ? DetailSnapshot.readTiles(tag) : DetailSnapshot.Rail.read(tag, pos, RAIL.equals(id), null);
     }
 
     public static void readChunkTags(CompoundTag chunk, String dimName) {

@@ -25,10 +25,13 @@ Without this mod, LittleTiles blocks are treated as avoided blocks by Distant Ho
 
 Set `experimentalDetailModels=true` in `config/belodcompat.cfg` and restart. Use a **test copy** of the world. Enable DH block models, non-colliding block models and `MERGE_SAME_BLOCKS`; use complete transparency when testing painted glass. This mode keeps LT/IR holders in DH data instead of replacing them with vanilla blocks. Existing replacement LODs cannot recover the original holder from a color. Visit a newly generated or edited area, then move just outside vanilla render distance, staying within DH's highest-detail model tier.
 
-- LT reads the complete material state and ARGB of each ordinary box, including child structures. Geometry is quantized to 1/256. Transformed boxes use bounds; over 16 visible boxes per block currently fall back to a bounding box with the largest box's material.
+- LT reads the complete material state and ARGB of each ordinary box, including child structures. Geometry is quantized to 1/256. In-bounds transformed corners and per-face diagonal flips are supported; external clipping planes fall back to bounds. Over the configured budget (48 boxes by default), a bounded pass merges rectangular unions with identical state and paint. If necessary, the snapshot is reduced to 8³, then 4³, then one bounding box. A transformed box may emit up to 12 triangles. Raising the cap increases CPU, memory and GPU costs.
+- When DH switches to textured cubes, the texture comes from an actual LT material or IR bed, not the holder. Color and texture selection use the same top-layer samples: all cells at 2×2 and 4×4, at most 16 beyond that. A missing snapshot uses a solid color. Edits refresh observed layers through 64×64 with a shared two-region-per-tick budget.
 - IR draws only the bed, using each block's `height`, not `railHeight`. Gag blocks inherit the material, not the height. Rails, sleepers and snow are not modeled.
-- Detail data is **session-only** (bounded per dimension); it survives chunk unload, not a disconnect. Missing cells use coarse cubes. The old SQLite cache and its dump/query commands do not contain geometry. Restarting with the option off restores the old processing path, not already rewritten DH data.
-- `gradlew detailSmoke` checks the CPU geometry and color path with a synthetic level and atlas. This is not an in-game rendering or performance test.
+- Detailed snapshots use a separate SQLite cache by default: `<save>/belodcompat/details/` or `belodcompat_servers/<host_port>/details/`, one file per namespaced dimension. DH workers request missing chunks asynchronously; a cold cell may briefly use a cube. In singleplayer, model requests still missing after SQLite reads can fetch saved block entities without loading or generating chunks. Only the affected mesh is refreshed after a read. The hot cache shares identical snapshots (including paint and transforms) and evicts whole chunks. Data saved at lower budgets needs recapture to regain detail. The old SQLite cache and its dump/query commands do not contain geometry. Restarting with the option off restores the old processing path, not already rewritten DH data.
+- With `detailDebugColors=true`, temporary magenta while moving means a snapshot read is pending, not a missing texture. Amber includes transformed boxes that need clipping, even below the box budget. In `[BE_LOD] Details`, compare changes in cumulative misses and evictions, not their totals, against the current queue sizes.
+- `gradlew detailSmoke detailDiagnosticsSmoke` checks the CPU geometry, diagnostic colors, and real SQLite round trips. Add `-PcheckLiveFormat=true` to compare against LT and CreativeCore in `libs/`. This is not an in-game rendering or performance test.
+- Local `runClient` uses LT, CreativeCore, IR, UMC and TrackAPI from `libs/` when present; disable with `-PlocalDetailMods=false`. They are not bundled. The development runtime uses NeoForge 21.1.219.
 
 ## Requirements
 
@@ -39,11 +42,16 @@ Set `experimentalDetailModels=true` in `config/belodcompat.cfg` and restart. Use
 
 ## Configuration
 
-A config file is generated at `config/belodcompat.cfg`. The file is automatically reloaded when changed (except for `enableDatabase` and `experimentalDetailModels`, which require a restart). The following options are available:
+A config file is generated at `config/belodcompat.cfg`. The file is automatically reloaded when changed (except for `enableDatabase`, `experimentalDetailModels` and `detail*`, which require a restart). The following options are available:
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `experimentalDetailModels` | Use session-only LT and IR geometry in DH model LODs (restart required) | `false` |
+| `experimentalDetailModels` | Use LT and IR geometry in DH model LODs | `false` |
+| `detailMaxBoxes` | LT boxes per block before simplification (8–128). DH distance tiers are controlled by DH horizontal quality. | `48` |
+| `detailCacheMiB` | Estimated hot snapshot weight per dimension (16–512 MiB) | `256` |
+| `detailPersistence` | Asynchronous SQLite for detailed snapshots, independent of legacy `enableDatabase` | `true` |
+| `detailTransforms` | Render supported LT corner transformations | `true` |
+| `detailDebugColors` | LT only: green = exact, amber = approximate, magenta = pending read, red = missing, cyan = DH 1×1 cube, blue = coarser DH cube | `false` |
 | `debugLogging` | Enable debug logging (some debug messages may not be written to the log in certain situations) | `false` |
 | `overrideIrRailBlock` | Force all IR rails to use a custom block instead of their bed fill material | `false` |
 | `overrideIrRailBlockId` | Block ID used when override is enabled (falls back to `minecraft:soul_sand` if invalid) | `minecraft:soul_sand` |

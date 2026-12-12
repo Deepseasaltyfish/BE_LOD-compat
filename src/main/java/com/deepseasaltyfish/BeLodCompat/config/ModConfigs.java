@@ -9,12 +9,32 @@ public class ModConfigs {
     @CfgConfig.Comment("Enable debug logging")
     public static volatile boolean debugLogging = false;
 
-    @CfgConfig.Comment("Experimental DH 3.4.1 LT boxes / IR beds (session cache, restart required; use a test world)")
+    @CfgConfig.Comment("Experimental DH 3.4.1 LT boxes / IR beds (restart required; use a test world)")
     public static boolean experimentalDetailModels = false;
+
+    @CfgConfig.Comment("LT exact box budget per block before simplification (8-128, restart). Does not change DH distance tiers.")
+    public static int detailMaxBoxes = 48;
+
+    @CfgConfig.Comment("Maximum in-memory LT/IR snapshot weight per dimension in MiB (16-512, restart)")
+    public static int detailCacheMiB = 256;
+
+    @CfgConfig.Comment("Persist detailed snapshots separately from the legacy database (restart)")
+    public static boolean detailPersistence = true;
+
+    @CfgConfig.Comment("Render supported LittleTransformableBox slopes and corner deformations (restart)")
+    public static boolean detailTransforms = true;
+
+    @CfgConfig.Comment("Diagnostic LT colors: green=exact, amber=approximate, red=missing, purple=queued for disk, cyan=DH 1x1 cube, blue=DH coarse (restart)")
+    public static boolean detailDebugColors = false;
 
     // Do not hot-switch representations while DH has cached block wrappers.
     public static final class Session {
         public static final boolean DETAILS = experimentalDetailModels;
+        public static final int MAX_BOXES = Math.clamp(detailMaxBoxes, 8, 128);
+        public static final int CACHE_MIB = Math.clamp(detailCacheMiB, 16, 512);
+        public static final boolean PERSIST = detailPersistence;
+        public static final boolean TRANSFORMS = detailTransforms;
+        public static final boolean DEBUG_COLORS = detailDebugColors;
     }
 
     @CfgConfig.Comment("If true, replace all Immersive Railroading rails with the block specified in 'overrideBlockId'")
@@ -38,7 +58,7 @@ public class ModConfigs {
 
     public static void register() {
         CfgConfig.register(ModConfigs.class, "belodcompat.cfg");
-        if (Session.DETAILS) LOGGER.info("Experimental DH positional LT/IR models enabled (session cache)");
+        if (Session.DETAILS) LOGGER.info("DH LT/IR detail: boxes={}, cache={} MiB, persist={}, transforms={}", Session.MAX_BOXES, Session.CACHE_MIB, Session.PERSIST, Session.TRANSFORMS);
     }
 
     /**

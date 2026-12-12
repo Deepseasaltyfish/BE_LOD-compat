@@ -9,7 +9,9 @@
     "MixinLevel"
   ],
   "client": [
+    "client.LodQuadTreeAccessor",
     "client.MixinColumnModel",
+    "client.MixinColumnRenderBufferBuilder",
     "client.MixinBETiles",
     "client.MixinClientLevel",
     "client.MixinClientPacketListener"
