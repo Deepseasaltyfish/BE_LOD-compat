@@ -9,6 +9,14 @@ public class ModConfigs {
     @CfgConfig.Comment("Enable debug logging")
     public static volatile boolean debugLogging = false;
 
+    @CfgConfig.Comment("Experimental DH 3.4.1 LT boxes / IR beds (session cache, restart required; use a test world)")
+    public static boolean experimentalDetailModels = false;
+
+    // Do not hot-switch representations while DH has cached block wrappers.
+    public static final class Session {
+        public static final boolean DETAILS = experimentalDetailModels;
+    }
+
     @CfgConfig.Comment("If true, replace all Immersive Railroading rails with the block specified in 'overrideBlockId'")
     public static volatile boolean overrideIrRailBlock = false;
 
@@ -30,6 +38,7 @@ public class ModConfigs {
 
     public static void register() {
         CfgConfig.register(ModConfigs.class, "belodcompat.cfg");
+        if (Session.DETAILS) LOGGER.info("Experimental DH positional LT/IR models enabled (session cache)");
     }
 
     /**

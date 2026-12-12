@@ -1,5 +1,6 @@
 package com.deepseasaltyfish.BeLodCompat.chunk;
 
+import com.deepseasaltyfish.BeLodCompat.detail.DetailStore;
 import com.deepseasaltyfish.BeLodCompat.BeLodCompat;
 import com.deepseasaltyfish.BeLodCompat.common.DataBaseCache;
 import com.deepseasaltyfish.BeLodCompat.common.cache.IRBlockDataCache;
@@ -38,17 +39,21 @@ public class ChunkEventHandler {
     public static void onChunkLoad(ChunkEvent.Load event) {
         if (!(event.getChunk() instanceof LevelChunk chunk)) return;
         Level level = chunk.getLevel();
+        // Existing chunks arrive through ChunkSerializer.read; client chunks through their packet.
+        // Only newly generated chunks may have block entities with no serialized input.
+        if (level.isClientSide() || !event.isNewChunk()) return;
         String dimName = level.dimension().location().toString();
         chunk.getBlockEntities().forEach((pos, be) -> {
-            CompoundTag beTag = be.saveWithFullMetadata(level.registryAccess());
-            LOGGER.debug("onChunkWrite tag: {} at pos: {}", beTag, pos);
-            BlockDataUtil.tryExtractBlockData(beTag, pos, dimName);
+            String id = BlockDataUtil.supportedEntityId(be.getType());
+            if (id == null) return;
+            CompoundTag tag = be.saveWithFullMetadata(level.registryAccess());
+            BlockDataUtil.tryExtractBlockData(id, tag, pos, dimName);
         });
     }
 
     @SubscribeEvent
     public static void onChunkUnload(ChunkEvent.Unload event) {
-        LevelChunk chunk = (LevelChunk) event.getChunk();
+        if (!(event.getChunk() instanceof LevelChunk chunk)) return;
         Level level = chunk.getLevel();
         if (level.isClientSide()) return;
         String dimName = level.dimension().location().toString();
@@ -60,6 +65,7 @@ public class ChunkEventHandler {
     @SubscribeEvent
     @OnlyIn(Dist.CLIENT)
     public static void onClientDisconnect(ClientPlayerNetworkEvent.LoggingOut event) {
+        DetailStore.clear();
         IRBlockDataCache.clearAll();
         LTBlockDataCache.clearAll();
         levelDbMap.values().forEach(DatabaseManager::close);
@@ -71,6 +77,7 @@ public class ChunkEventHandler {
     public static void onWorldUnload(LevelEvent.Unload event) {
         Level level = (Level) event.getLevel();
         String dimName = level.dimension().location().toString();
+        DetailStore.unload(dimName);
         Path dbFile = levelDbMap.remove(dimName);
         if (dbFile != null) {
             DatabaseManager.close(dbFile);
@@ -84,6 +91,7 @@ public class ChunkEventHandler {
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
+        DetailStore.clear();
         levelDbMap.values().forEach(DatabaseManager::close);
         levelDbMap.clear();
         LOGGER.info("Server stopped, closed all remaining DB connections");

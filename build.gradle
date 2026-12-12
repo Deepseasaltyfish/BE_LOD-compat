@@ -94,21 +94,10 @@ configurations {
 dependencies {
     implementation "net.neoforged:neoforge:${neo_version}"
 
-    // this is necessary since DH uses mixins, for more information please visit:
-    // https://github.com/SpongePowered/Mixin/wiki/Mixins-on-Minecraft-Forge
-//    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
-
-    // Add the DH Api for compile time development
-    compileOnly "maven.modrinth:DistantHorizonsApi:7.0.0" // maven
-//    compileOnly fg.deobf("blank:DistantHorizonsAPI:4.0.0-b-dev") // local Jar file, ile should be named in the format: "DistantHorizonsAPI-VERSION.jar"  IE "DistantHorizonsAPI-2.0.0a-dev.jar"
-
-    // Add the Full DH mod for runtime use
-    // Note: Don't add this with "Implementation", otherwise you may
-    // accidentally use non-API methods that could change without notice
+    // The full mod includes API 7.3.0. We also use DH core (Config and LodUtil).
+    implementation "maven.modrinth:distanthorizons:${dh_version}-${minecraft_version}"
     runtimeOnly "maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge"
     runtimeOnly "maven.modrinth:iris:1.8.12+1.21.1-neoforge"
-    implementation "maven.modrinth:DistantHorizons:3.1.0-b-1.21.1"
-//    runtimeOnly fg.deobf("blank:DistantHorizons:2.3.0-b-dev") // local Jar file, file should use the name format: "DistantHorizons-VERSION.jar"  IE "DistantHorizons-2.0.0a-dev.jar"
 //    runtimeOnly 'cam72cam.universalmodcore:UniversalModCore:1.20.1-forge-1.2.3-8ec6ff1'
 //    runtimeOnly 'trackapi:TrackAPI:1.20.1-forge-1.2'
 //    runtimeOnly files('libs/ImmersiveRailroading-1.20.1-forge-1.10.0-3d30827.jar')
@@ -123,6 +112,7 @@ tasks.withType(ProcessResources).configureEach {
             minecraft_version      : minecraft_version,
             minecraft_version_range: minecraft_version_range,
             neo_version            : neo_version,
+            dh_version_range       : dh_version_range,
             loader_version_range   : loader_version_range,
             mod_id                 : mod_id,
             mod_name               : mod_name,

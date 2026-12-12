@@ -25,33 +25,25 @@ public class BlockStateReplacer extends DhApiChunkProcessingEvent {
     {
         if (DEAD.get()) return;
 
-        IDhApiBlockStateWrapper current = e.value.currentBlock;
-        String LtBaseId = BlockDataUtil.extractLtBaseId(current.getSerialString());
-        String IrBaseId = BlockDataUtil.extractIrBaseId(current.getSerialString());
+        String serial = e.value.currentBlock.getSerialString();
+        boolean littleTiles = BlockDataUtil.isLtState(serial);
+        if (!littleTiles && !BlockDataUtil.isIrState(serial)) return;
 
-        ResourceLocation id;
         BlockPos pos = new BlockPos(
                 (e.value.chunkX << 4) + e.value.relativeBlockPosX,
                 e.value.blockPosY,
                 (e.value.chunkZ << 4) + e.value.relativeBlockPosZ
         );
 
-        BlockState state;
         String dimName = e.value.levelWrapper.getDimensionName();
-
-        if (LtBaseId.equals("littletiles:tiles")) {
-            state = LTBlockDataCache.getBlockStateAt(pos, dimName);
-        } else if (IrBaseId.equals("immersiverailroading:block_rail") || IrBaseId.equals("immersiverailroading:block_rail_gag")) {
-            state = IRBlockDataCache.getBlockStateAt(pos, dimName);
-        } else {
-            return;
-        }
+        BlockState state = littleTiles ? LTBlockDataCache.getBlockStateAt(pos, dimName)
+                : IRBlockDataCache.getBlockStateAt(pos, dimName);
 
         if (state == null) {
             state = Blocks.PURPLE_CONCRETE.defaultBlockState();//TODO: make this a debug config option
             LOGGER.debug("Found null state at {} in replacer", pos);
         }
-        id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
 
         try {
             IDhApiBlockStateWrapper wrapper = DhApi.Delayed.wrapperFactory

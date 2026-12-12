@@ -1,56 +1,88 @@
 package com.deepseasaltyfish.BeLodCompat.util;
 
+import com.deepseasaltyfish.BeLodCompat.detail.DetailStore;
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.common.cache.IRBlockDataCache;
 import com.deepseasaltyfish.BeLodCompat.common.cache.LTBlockDataCache;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
 public class BlockDataUtil {
-    private static final DebugLogger LOGGER = DebugLogger.getLogger(BlockDataUtil.class);
+    private static final String TILES = "littletiles:tiles";
+    private static final String TILES_RENDERED = "littletiles:tiles_rendered";
+    private static final String RAIL = "immersiverailroading:block_rail";
+    private static final String RAIL_GAG = "immersiverailroading:block_rail_gag";
 
-    public static boolean tryExtractBlockData(CompoundTag tag, BlockPos pos, String dimName) {
-        if (tag != null) {
-            String id = tag.getString("id");
-            return tryExtractBlockData(id, tag, pos, dimName);
+    // DH serializes properties after _STATE_. Underscores in the registry path are significant.
+    private static boolean matchesState(String serial, String id) {
+        return serial.startsWith(id) && (serial.length() == id.length() || serial.startsWith("_STATE_", id.length()));
+    }
+
+    public static boolean isLtState(String serial) {
+        return matchesState(serial, TILES) || matchesState(serial, TILES_RENDERED)
+                || matchesState(serial, "littletiles:tiles_ticking") || matchesState(serial, "littletiles:tiles_ticking_rendered");
+    }
+
+    public static boolean isIrState(String serial) {
+        return matchesState(serial, RAIL) || matchesState(serial, RAIL_GAG);
+    }
+
+    public static String supportedEntityId(BlockEntityType<?> type) {
+        ResourceLocation key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(type);
+        if (key == null) return null;
+        return switch (key.getNamespace()) {
+            case "littletiles", "immersiverailroading" -> supportedEntityId(key.toString());
+            default -> null;
+        };
+    }
+
+    private static String supportedEntityId(String id) {
+        // Ticking and non-ticking LT blocks share a BE type.
+        return switch (id) {
+            case TILES, TILES_RENDERED, RAIL, RAIL_GAG -> id;
+            default -> null;
+        };
+    }
+
+    public static void readChunkTags(CompoundTag chunk, String dimName) {
+        ListTag entities = chunk.getList("block_entities", Tag.TAG_COMPOUND);
+        for (int i = 0; i < entities.size(); i++) {
+            CompoundTag tag = entities.getCompound(i);
+            String id = supportedEntityId(tag.getString("id"));
+            if (id != null) tryExtractBlockData(id, tag, BlockEntity.getPosFromTag(tag), dimName);
         }
-        LOGGER.debug("null tag at {}", pos);
-        return false;
+    }
+
+    public static void readPacketTag(BlockEntityType<?> type, CompoundTag tag, BlockPos pos, String dimName) {
+        if (tag == null) return;
+        String id = supportedEntityId(type);
+        // The vanilla chunk packet iterator reuses a MutableBlockPos across entries.
+        if (id != null) tryExtractBlockData(id, tag, pos.immutable(), dimName);
     }
 
     public static boolean tryExtractBlockData(String id, CompoundTag tag, BlockPos pos, String dimName) {
-        if (id == null || tag == null) return false;
-        if ("littletiles:tiles".equals(id)) {
-            CompoundTag contentTag = tag.getCompound("content");
-            return LTBlockDataCache.extractLTColor(pos, contentTag, dimName);
-        } else if ("immersiverailroading:block_rail".equals(id) || "immersiverailroading:block_rail_gag".equals(id)) {
-            CompoundTag instanceDataTag = tag.getCompound("instanceData");
-            boolean isParent = "immersiverailroading:block_rail".equals(id);
-            return IRBlockDataCache.extractIRColor(pos, instanceDataTag, isParent, dimName);
+        if (ModConfigs.Session.DETAILS) {
+            if (supportedEntityId(id) == null) return false;
+            return DetailStore.forLevel(dimName).capture(pos, tag, isLtState(id), RAIL.equals(id));
+        }
+        if (TILES.equals(id) || TILES_RENDERED.equals(id)) {
+            // Partial BE updates need not contain tile data.
+            return tag.contains("content", Tag.TAG_COMPOUND)
+                    && LTBlockDataCache.extractLTColor(pos, tag.getCompound("content"), dimName);
+        }
+        if (RAIL.equals(id) || RAIL_GAG.equals(id)) {
+            return IRBlockDataCache.extractIRColor(pos, tag.getCompound("instanceData"), RAIL.equals(id), dimName);
         }
         return false;
-    }
-
-    public static String extractIrBaseId(String name) {
-        int cut = name.indexOf(':');
-        if (cut == -1) return name;
-        int second = name.indexOf('_', cut + 1);
-        if (second == -1) return name;
-        int third  = name.indexOf('_', second + 1);
-        return third == -1 ? name.substring(0, second)
-                : name.substring(0, third);
-    }
-
-    public static String extractLtBaseId(String name) {
-        int cut = name.indexOf(':');
-        if (cut == -1) return name;
-        int end = name.indexOf('_', cut + 1);
-        return end == -1 ? name.substring(cut + 1)
-                : name.substring(0, end);
     }
 
     /**

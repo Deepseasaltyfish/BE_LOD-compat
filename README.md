@@ -1,4 +1,4 @@
-this mod uses Distant Horizons API for dev:https://modrinth.com/mod/distanthorizonsapi
+The Minecraft 1.21.1 development build uses Distant Horizons 3.4.1 with its bundled API 7.3.0.
 this mod needs Distant Horizons as dependency:https://modrinth.com/mod/distanthorizons
 
 Current Supported mod:
@@ -24,7 +24,7 @@ Without this mod, LittleTiles blocks are treated as avoided blocks by Distant Ho
 ## Requirements
 
 - Minecraft: 1.20.1 (Forge) or 1.21.1 (NeoForge)
-- Distant Horizons 3.0.2 or later
+- Distant Horizons 3.4.0 or later for NeoForge 1.21.1 (3.0.2 or later for Forge 1.20.1)
 - LittleTiles (optional)
 - Immersive Railroading (optional)
 

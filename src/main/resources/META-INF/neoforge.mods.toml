@@ -81,8 +81,8 @@ Example mod description.
 
 [[dependencies.${mod_id}]] #optional
     modId = "distanthorizons"
-    mandatory = true
-    versionRange = "[2.3.5,)"
+    type = "required"
+    versionRange = "${dh_version_range}"
     ordering = "NONE"
     side = "BOTH"
 

@@ -1,6 +1,8 @@
 package com.deepseasaltyfish.BeLodCompat.common;
 
+import com.deepseasaltyfish.BeLodCompat.detail.DetailMaterials;
 import com.deepseasaltyfish.BeLodCompat.common.cache.LTBlockDataCache;
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.util.BlockDataUtil;
 import com.deepseasaltyfish.BeLodCompat.util.DebugLogger;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBlockColorOverrideEvent;
@@ -12,6 +14,10 @@ public class BlockColorReplacer extends DhApiBlockColorOverrideEvent {
     @Override
     public void onBlockColorOverridden(DhApiEventParam<EventParam> eventParam) {
         EventParam param = eventParam.value;
+        if (ModConfigs.Session.DETAILS) {
+            DetailMaterials.representativeColor(param);
+            return;
+        }
         int originalColor = param.getColorAsInt();
 
         int x = param.getBlockPosX();
@@ -25,12 +31,12 @@ public class BlockColorReplacer extends DhApiBlockColorOverrideEvent {
         if (cachedColor != 0 && cachedColor != 0xFFFFFFFF) {
             int blended = BlockDataUtil.multiplyArgb(originalColor, cachedColor);
 
-            LOGGER.debug("origin: #{}, cached: #{}, blended: #{} at {}",
-                    String.format("%08X", BlockDataUtil.argbToRgba(originalColor)),
-                    String.format("%08X", BlockDataUtil.argbToRgba(cachedColor)),
-                    String.format("%08X", BlockDataUtil.argbToRgba(blended)),
-                    pos
-            );
+            if (ModConfigs.debugLogging) {
+                LOGGER.debug("origin: #{}, cached: #{}, blended: #{} at {}",
+                        String.format("%08X", BlockDataUtil.argbToRgba(originalColor)),
+                        String.format("%08X", BlockDataUtil.argbToRgba(cachedColor)),
+                        String.format("%08X", BlockDataUtil.argbToRgba(blended)), pos);
+            }
 
             int alpha = (blended >> 24) & 0xFF;
             int red   = (blended >> 16) & 0xFF;
