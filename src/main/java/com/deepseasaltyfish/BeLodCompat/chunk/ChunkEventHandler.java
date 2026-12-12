@@ -1,5 +1,6 @@
 package com.deepseasaltyfish.BeLodCompat.chunk;
 
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.detail.DetailStore;
 import com.deepseasaltyfish.BeLodCompat.BeLodCompat;
 import com.deepseasaltyfish.BeLodCompat.common.DataBaseCache;
@@ -53,6 +54,7 @@ public class ChunkEventHandler {
 
     @SubscribeEvent
     public static void onChunkUnload(ChunkEvent.Unload event) {
+        if (ModConfigs.Session.DETAILS) return;
         if (!(event.getChunk() instanceof LevelChunk chunk)) return;
         Level level = chunk.getLevel();
         if (level.isClientSide()) return;
@@ -66,6 +68,7 @@ public class ChunkEventHandler {
     @OnlyIn(Dist.CLIENT)
     public static void onClientDisconnect(ClientPlayerNetworkEvent.LoggingOut event) {
         DetailStore.clear();
+        if (ModConfigs.Session.DETAILS) return;
         IRBlockDataCache.clearAll();
         LTBlockDataCache.clearAll();
         levelDbMap.values().forEach(DatabaseManager::close);
@@ -78,6 +81,7 @@ public class ChunkEventHandler {
         Level level = (Level) event.getLevel();
         String dimName = level.dimension().location().toString();
         DetailStore.unload(dimName);
+        if (ModConfigs.Session.DETAILS) return;
         Path dbFile = levelDbMap.remove(dimName);
         if (dbFile != null) {
             DatabaseManager.close(dbFile);
@@ -117,6 +121,7 @@ public class ChunkEventHandler {
     @SubscribeEvent
     public static void onLevelLoad(LevelEvent.Load event) {
         Level level = (Level) event.getLevel();
+        if (ModConfigs.Session.DETAILS) return;
         if (!level.isClientSide() && level.getServer() == null) return;
 
         if (level.isClientSide() && Minecraft.getInstance().getSingleplayerServer() == null) {
@@ -136,6 +141,10 @@ public class ChunkEventHandler {
     @SubscribeEvent
     @OnlyIn(Dist.CLIENT)
     public static void onClientLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        if (ModConfigs.Session.DETAILS) {
+            checkDhCompressionMode();
+            return;
+        }
         String sanitizedIp;
         java.net.SocketAddress remoteAddr = event.getConnection().getRemoteAddress();
         if (remoteAddr instanceof java.net.InetSocketAddress) {

@@ -1,5 +1,6 @@
 package com.deepseasaltyfish.BeLodCompat.chunk.mixins;
 
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.common.cache.IRBlockDataCache;
 import com.deepseasaltyfish.BeLodCompat.common.cache.LTBlockDataCache;
 import com.deepseasaltyfish.BeLodCompat.util.DebugLogger;
@@ -19,7 +20,7 @@ public class MixinLevelChunk {
 
     @Inject(method = "setLoaded", at = @At("HEAD"))
     private void onChunkUnload(boolean loaded, CallbackInfo ci) {
-        if (!loaded) {
+        if (!loaded && !ModConfigs.Session.DETAILS) {
             try {
                 LevelChunk chunk = (LevelChunk)(Object)this;
                 ChunkPos chunkPos = chunk.getPos();

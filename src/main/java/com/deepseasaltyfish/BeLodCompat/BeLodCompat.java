@@ -32,7 +32,7 @@ public class BeLodCompat {
         modEventBus.addListener(this::onClientSetup);
         NeoForge.EVENT_BUS.register(this);
         ModConfigs.register();
-        DatabaseManager.init();
+        if (!ModConfigs.Session.DETAILS) DatabaseManager.init();
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {

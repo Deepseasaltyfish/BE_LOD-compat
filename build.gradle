@@ -151,3 +151,11 @@ idea {
         downloadJavadoc = true
     }
 }
+
+// Exercise the real DH CPU model builder without launching Minecraft or resolving optional client mods.
+tasks.register('detailSmoke', JavaExec) {
+    dependsOn testClasses
+    workingDir = layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.output + sourceSets.main.output + sourceSets.main.compileClasspath
+    mainClass = 'com.deepseasaltyfish.BeLodCompat.detail.DetailSmoke'
+}

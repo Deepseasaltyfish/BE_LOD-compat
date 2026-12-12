@@ -9,6 +9,8 @@
     "MixinLevel"
   ],
   "client": [
+    "client.MixinColumnModel",
+    "client.MixinBETiles",
     "client.MixinClientLevel",
     "client.MixinClientPacketListener"
   ],

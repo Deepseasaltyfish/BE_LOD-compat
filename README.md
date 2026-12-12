@@ -21,6 +21,15 @@ Without this mod, LittleTiles blocks are treated as avoided blocks by Distant Ho
     - Dedicated server: `<world_root>/belodcompat/<dimension>.db`
       This per‑dimension isolation prevents data mixing and ensures correct LOD rendering across all dimensions.
 
+## Experimental detailed models (NeoForge 1.21.1, DH 3.4.1)
+
+Set `experimentalDetailModels=true` in `config/belodcompat.cfg` and restart. Use a **test copy** of the world. Enable DH block models, non-colliding block models and `MERGE_SAME_BLOCKS`; use complete transparency when testing painted glass. This mode keeps LT/IR holders in DH data instead of replacing them with vanilla blocks. Existing replacement LODs cannot recover the original holder from a color. Visit a newly generated or edited area, then move just outside vanilla render distance, staying within DH's highest-detail model tier.
+
+- LT reads the complete material state and ARGB of each ordinary box, including child structures. Geometry is quantized to 1/256. Transformed boxes use bounds; over 16 visible boxes per block currently fall back to a bounding box with the largest box's material.
+- IR draws only the bed, using each block's `height`, not `railHeight`. Gag blocks inherit the material, not the height. Rails, sleepers and snow are not modeled.
+- Detail data is **session-only** (bounded per dimension); it survives chunk unload, not a disconnect. Missing cells use coarse cubes. The old SQLite cache and its dump/query commands do not contain geometry. Restarting with the option off restores the old processing path, not already rewritten DH data.
+- `gradlew detailSmoke` checks the CPU geometry and color path with a synthetic level and atlas. This is not an in-game rendering or performance test.
+
 ## Requirements
 
 - Minecraft: 1.20.1 (Forge) or 1.21.1 (NeoForge)
@@ -30,10 +39,11 @@ Without this mod, LittleTiles blocks are treated as avoided blocks by Distant Ho
 
 ## Configuration
 
-A config file is generated at `config/belodcompat.cfg`. The file is automatically reloaded when changed (except for `enableDatabase`, which requires a restart). The following options are available:
+A config file is generated at `config/belodcompat.cfg`. The file is automatically reloaded when changed (except for `enableDatabase` and `experimentalDetailModels`, which require a restart). The following options are available:
 
 | Option | Description | Default |
 |--------|-------------|---------|
+| `experimentalDetailModels` | Use session-only LT and IR geometry in DH model LODs (restart required) | `false` |
 | `debugLogging` | Enable debug logging (some debug messages may not be written to the log in certain situations) | `false` |
 | `overrideIrRailBlock` | Force all IR rails to use a custom block instead of their bed fill material | `false` |
 | `overrideIrRailBlockId` | Block ID used when override is enabled (falls back to `minecraft:soul_sand` if invalid) | `minecraft:soul_sand` |

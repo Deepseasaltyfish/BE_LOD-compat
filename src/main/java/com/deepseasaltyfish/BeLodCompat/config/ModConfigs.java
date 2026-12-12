@@ -49,7 +49,7 @@ public class ModConfigs {
      */
     public static String getValidatedOverrideId() {
         String id = overrideIrRailBlockId;
-        if (id == null || id.isEmpty()) {
+        if (id == null || id.isEmpty() || "minecraft:soul_sand".equals(id)) {
             return "minecraft:soul_sand";
         }
         try {
