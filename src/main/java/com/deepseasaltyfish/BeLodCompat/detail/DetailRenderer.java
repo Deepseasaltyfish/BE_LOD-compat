@@ -5,6 +5,8 @@ import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.*;
 import com.deepseasaltyfish.BeLodCompat.util.BlockDataUtil;
 import com.seibel.distanthorizons.core.config.Config.Client.Advanced.Graphics.Quality;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodQuadBuilder;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.AdjacentColumnSets;
+import com.seibel.distanthorizons.core.dataObjects.render.columnViews.ColumnRenderView;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.BlockRenderSet;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.DhBlockModelQuad;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
@@ -25,7 +27,8 @@ public final class DetailRenderer {
 
     public static boolean draw(LodQuadBuilder builder, IClientLevelWrapper level, BlockRenderSet set,
                                boolean textures, boolean normalColors, short x, short y, short z, short height,
-                               int worldX, int worldZ, int color, byte materialId, byte sky, byte light) {
+                               int worldX, int worldZ, int color, byte materialId, byte sky, byte light,
+                               ColumnRenderView[] adjacent, AdjacentColumnSets adjacentSets) {
         if (set.modelQuads.length != 1 || !set.blockState.allowApiModelOverride()) return false;
         int marker = set.modelQuads[0].cornerPositions[1];
         boolean lt = marker == DetailModelEvent.LT_HEIGHT;
@@ -33,7 +36,7 @@ public final class DetailRenderer {
         if (lt ? !BlockDataUtil.isLtState(serial) : marker != DetailModelEvent.IR_HEIGHT || !BlockDataUtil.isIrState(serial)) return false;
 
         drawRun(builder, level, lt, textures, normalColors, x, y, z, height, worldX, worldZ, color, materialId, sky, light,
-                Quality.saturationMultiplier.get(), Quality.brightnessMultiplier.get(), DetailMaterials::resolve);
+                Quality.saturationMultiplier.get(), Quality.brightnessMultiplier.get(), DetailMaterials::resolve, adjacent, adjacentSets);
         return true;
     }
 
@@ -65,7 +68,8 @@ public final class DetailRenderer {
 
     static void drawRun(LodQuadBuilder builder, IClientLevelWrapper level, boolean lt, boolean textures, boolean normalColors,
                         short x, short y, short z, short height, int worldX, int worldZ, int color, byte materialId,
-                        byte sky, byte light, float saturation, float brightness, Surfaces surfaces) {
+                        byte sky, byte light, float saturation, float brightness, Surfaces surfaces,
+                        ColumnRenderView[] adjacent, AdjacentColumnSets adjacentSets) {
         String dimension = level.getDimensionName();
         DetailStore store = DetailStore.forLevel(dimension);
         // Consecutive boxes often share a state, even if every one has a different paint.
@@ -96,6 +100,10 @@ public final class DetailRenderer {
                 }
                 continue;
             }
+            byte cellSky = sky;
+            if (lt && sky == 0 && ModConfigs.Session.SKYLIGHT && adjacent != null && level.hasSkyLight()) {
+                cellSky = DetailLighting.sideSky(store, worldX, worldY, worldZ, localY, adjacent, adjacentSets);
+            }
             for (Box box : boxes) {
                 Material material = box.material();
                 if (!material.state().equals(lastState)) {
@@ -124,12 +132,14 @@ public final class DetailRenderer {
                     }
                     short tile = diagnose ? 0 : surface.tileIds()[index];
                     boolean tilted = visible.tilt() != null;
-                    for (int part = 0; part < (tilted ? 2 : 1); part++) {
+                    ClippedMesh mesh = tilted ? visible.tilt().mesh() : null;
+                    int end = mesh != null ? mesh.end(face.ordinal()) : tilted ? 2 : 1;
+                    for (int part = mesh == null ? 0 : mesh.start(face.ordinal()); part < end; part++) {
                         DhBlockModelQuad quad = !tilted && visible.bounds() == FULL.bounds()
                                 ? CUBE[face.ordinal()] : face.quad(visible, part);
                         if (quad == null) continue;
                         builder.addModelQuad(quad, x, localY, z, 0, 0, 0, ColorUtil.applyShade(argb, level.getShade(quad.shadeDirection)),
-                                tile, surface.id(), sky, light, false);
+                                tile, surface.id(), cellSky, light, false);
                     }
                 }
             }

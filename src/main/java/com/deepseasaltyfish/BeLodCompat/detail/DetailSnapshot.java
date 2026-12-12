@@ -27,7 +27,10 @@ public sealed interface DetailSnapshot {
         public int volume() { return (max(0) - min(0)) * (max(1) - min(1)) * (max(2) - min(2)); }
     }
 
-    record Tiles(List<Box> boxes, Material representative, boolean approximate) implements DetailSnapshot {
+    record Tiles(List<Box> boxes, Material representative, boolean approximate, boolean legacyApproximation) implements DetailSnapshot {
+        public Tiles(List<Box> boxes, Material representative, boolean approximate) {
+            this(boxes, representative, approximate, false);
+        }
         public Tiles { boxes = List.copyOf(boxes); }
 
         Tiles forCurrentSettings() {
@@ -40,7 +43,7 @@ public sealed interface DetailSnapshot {
                 builder.add(box.material, box.min(0), box.min(1), box.min(2), box.max(0), box.max(1), box.max(2), tilt);
             }
             Tiles result = builder.build();
-            return new Tiles(result.boxes, representative, result.approximate);
+            return new Tiles(result.boxes, representative, result.approximate, legacyApproximation);
         }
     }
 
@@ -139,7 +142,7 @@ public sealed interface DetailSnapshot {
             if (values.length < start + 6) return;
             Tilt tilt = null;
             if (values.length > start + 6) {
-                if (ModConfigs.Session.TRANSFORMS) tilt = Tilt.decode(values, start, grid);
+                if (ModConfigs.Session.TRANSFORMS && reduction == null) tilt = Tilt.decode(values, start, grid);
                 approximate |= tilt == null;
             }
             add(m, values[start], values[start+1], values[start+2], values[start+3], values[start+4], values[start+5], tilt);

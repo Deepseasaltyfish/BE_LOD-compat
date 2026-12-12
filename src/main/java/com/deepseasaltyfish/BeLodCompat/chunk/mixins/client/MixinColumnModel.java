@@ -23,6 +23,6 @@ public abstract class MixinColumnModel {
                                    ColumnRenderView[] adjacent, AdjacentColumnSets adjacentSets,
                                    boolean[] hidden, byte[] sideLights, CallbackInfo ci) {
         if (ModConfigs.Session.DETAILS && DetailRenderer.draw(builder, level, set, textures, normalColors,
-                x, y, z, height, worldX, worldZ, color, material, sky, light)) ci.cancel();
+                x, y, z, height, worldX, worldZ, color, material, sky, light, adjacent, adjacentSets)) ci.cancel();
     }
 }

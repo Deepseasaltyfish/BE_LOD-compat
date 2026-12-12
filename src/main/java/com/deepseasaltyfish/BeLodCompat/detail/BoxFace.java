@@ -53,7 +53,8 @@ public enum BoxFace {
     DhBlockModelQuad quad(Box box, int triangle) {
         Tilt tilt = box.tilt();
         int start = 0;
-        if (tilt != null) {
+        ClippedMesh mesh = tilt == null ? null : tilt.mesh();
+        if (tilt != null && mesh == null) {
             // CreativeCore starts vertical faces one corner earlier than our axis-aligned quads.
             // Rotate by one for an inverted diagonal, then by two for the second triangle.
             start = ((axis == 1 ? 0 : 3) + ((tilt.flips() >> ordinal()) & 1) + triangle * 2) & 3;
@@ -63,7 +64,12 @@ public enum BoxFace {
         for (int i = 0; i < 4; i++) {
             // DH accepts quads only. Repeat the last vertex to encode a single triangle.
             int c = corners[tilt == null ? i : (start + Math.min(i, 2)) & 3];
-            if (tilt == null) {
+            if (mesh != null) {
+                int p = mesh.vertex(triangle, i);
+                x[i] = (p & 511) / 256f;
+                y[i] = ((p >>> 9) & 511) / 256f;
+                z[i] = (p >>> 18) / 256f;
+            } else if (tilt == null) {
                 x[i] = ((c & 1) == 0 ? box.min(0) : box.max(0)) / 256f;
                 y[i] = ((c & 2) == 0 ? box.min(1) : box.max(1)) / 256f;
                 z[i] = ((c & 4) == 0 ? box.min(2) : box.max(2)) / 256f;

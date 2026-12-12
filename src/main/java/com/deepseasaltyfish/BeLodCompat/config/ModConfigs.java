@@ -24,6 +24,9 @@ public class ModConfigs {
     @CfgConfig.Comment("Render supported LittleTransformableBox slopes and corner deformations (restart)")
     public static boolean detailTransforms = true;
 
+    @CfgConfig.Comment("Recover missing skylight through LT gaps in DH model columns (restart)")
+    public static boolean detailSkylight = true;
+
     @CfgConfig.Comment("Diagnostic LT colors: green=exact, amber=approximate, red=missing, purple=queued for disk, cyan=DH 1x1 cube, blue=DH coarse (restart)")
     public static boolean detailDebugColors = false;
 
@@ -34,6 +37,7 @@ public class ModConfigs {
         public static final int CACHE_MIB = Math.clamp(detailCacheMiB, 16, 512);
         public static final boolean PERSIST = detailPersistence;
         public static final boolean TRANSFORMS = detailTransforms;
+        public static final boolean SKYLIGHT = detailSkylight;
         public static final boolean DEBUG_COLORS = detailDebugColors;
     }
 

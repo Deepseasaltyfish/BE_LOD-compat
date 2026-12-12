@@ -69,6 +69,11 @@ public final class DetailStore {
 
     boolean contains(long key) { return blocks.get(key, false) != null; }
 
+    // Lighting queries must neither promote nor queue neighboring snapshots.
+    Tiles peekTiles(int x, int y, int z) {
+        return blocks.get(BlockPos.asLong(x, y, z), false) instanceof Tiles tiles ? tiles : null;
+    }
+
     synchronized boolean restore(DetailDatabase source, long key, DetailSnapshot data) {
         // A packet or a deletion may have won while the worker was decoding this row.
         if (source != database || source.pending(key) || contains(key)) return false;
@@ -79,8 +84,18 @@ public final class DetailStore {
         return true;
     }
 
+    // V1 lost external control points. Keep the old mesh visible until a saved LT tag replaces it.
+    boolean needsSavedData(long key) {
+        DetailSnapshot old = blocks.get(key, false);
+        return old == null || needsUpgrade(old);
+    }
+
+    private static boolean needsUpgrade(DetailSnapshot data) {
+        return ModConfigs.Session.TRANSFORMS && data instanceof Tiles tiles && tiles.legacyApproximation();
+    }
+
     synchronized boolean fill(DetailDatabase source, long key, DetailSnapshot data) {
-        if (source != database || source.pending(key) || contains(key) || !source.canFill(SnapshotCache.chunk(key))) return false;
+        if (source != database || source.pending(key) || !needsSavedData(key) || !source.canFill(SnapshotCache.chunk(key))) return false;
         data = blocks.put(key, data);
         source.change(key, data);
         if (data instanceof Rail) invalidateChildren(key);
@@ -104,7 +119,7 @@ public final class DetailStore {
     DetailSnapshot model(int x, int y, int z) {
         DetailSnapshot data = get(x, y, z);
         DetailDatabase db = database;
-        if (data == null && db != null) db.missingModel(BlockPos.asLong(x, y, z));
+        if (db != null && (data == null || needsUpgrade(data))) db.missingModel(BlockPos.asLong(x, y, z));
         return data;
     }
 

@@ -12,6 +12,14 @@ import com.seibel.distanthorizons.core.dataObjects.render.textures.BlockFaceText
 import com.seibel.distanthorizons.core.dataObjects.render.textures.BlockRenderSet;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.util.RenderDataPointUtil;
+import com.seibel.distanthorizons.core.util.FullDataPointUtil;
+import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IBiomeWrapper;
+import com.seibel.distanthorizons.core.dataObjects.render.columnViews.ColumnRenderView;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.AdjacentColumnSets;
+import com.seibel.distanthorizons.core.dataObjects.transformers.FullDataToRenderDataTransformer;
+import com.seibel.distanthorizons.core.enums.EDhDirection;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
@@ -82,6 +90,7 @@ public final class DetailSmoke {
                 new Class[]{IClientLevelWrapper.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "getDimensionName" -> DIMENSION;
                     case "getMinHeight" -> -64;
+                    case "hasSkyLight" -> true;
                     case "getShade" -> 1f;
                     default -> throw new AssertionError("Unexpected level read: " + method);
                 });
@@ -98,7 +107,7 @@ public final class DetailSmoke {
                     int[] base = new int[6];
                     Arrays.fill(base, -1);
                     return new DetailMaterials.Surface(null, (byte)1, new short[]{1, 2, 3, 4, 5, 6}, base, 0);
-                });
+                }, null, null);
         return (List<BufferQuad>)field(transparent ? "transparentModelQuads" : "opaqueModelQuads").get(builder);
     }
 
@@ -255,8 +264,32 @@ public final class DetailSmoke {
         slope[7] |= 1 << 25;
         var flipped = DetailSnapshot.readTiles(tiles("minecraft:stone", slope)).boxes().getFirst();
         check(!Arrays.equals(first.cornerPositions, BoxFace.UP.quad(flipped, 0).cornerPositions), "flipped diagonal");
-        slope[8] = 1 << 16;
-        check(DetailSnapshot.readTiles(tiles("minecraft:stone", slope)).approximate(), "external control point fallback");
+        // Extend the slope below the box: LT must cut it at x=1/2 and add the bottom cap.
+        slope[7] = 0x80000012;
+        slope[8] = 0xffe0ffe0;
+        var clipped = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{RED}, slope));
+        if (Boolean.getBoolean("belod.checkLiveFormat")) {
+            check(!clipped.approximate(), "external control point clipped");
+            var mesh = clipped.boxes().getFirst().tilt().mesh();
+            check(mesh.end(5) == 8 && mesh.end(0) == 2, "clipped wedge closed by bottom cap");
+            int maxX = 0;
+            for (int i = 0; i < mesh.end(5); i++) for (int j = 0; j < 3; j++) {
+                int p = mesh.vertex(i, j);
+                maxX = Math.max(maxX, p & 511);
+                check((p & 511) * 2 + ((p >>> 9) & 511) <= 256, "clipped wedge half space");
+            }
+            check(maxX == 128, "clipped intersection, not clamped corner");
+            var captured = new TileBuilder(16);
+            captured.addArray(box.material(), Arrays.copyOfRange(slope, 1, slope.length), 0);
+            check(captured.build().equals(clipped), "clipped NBT / live parity");
+            var bytes = SnapshotCodec.encode(clipped);
+            check(SnapshotCodec.decode(bytes).equals(clipped), "clipped palette round trip");
+            STORE.publish(POS, clipped);
+            var faces = draw(true, 1, false);
+            check(faces.size() == 8 && faces.stream().allMatch(q -> q.color == RED && q.textureTileId > 0), "clipped DH geometry, paint and texture");
+            STORE.remove(POS);
+            System.out.println("LittleTiles clipped wedge: bounds, caps, paint and SQLite payload passed");
+        } else check(clipped.approximate(), "bounds fallback without LT");
         check(DetailSnapshot.readTiles(tiles("minecraft:stone", Arrays.copyOf(slope, 8))).approximate(), "truncated tilt");
         var budget = new TileBuilder(64);
         for (int i = 0; i < 32; i++) budget.add(box.material(), i * 2, 0, 0, i * 2 + 1, 16, 1);
@@ -374,8 +407,97 @@ public final class DetailSmoke {
         awaitSnapshot(restored, DetailSnapshot.readTiles(list.getCompound(0)));
         restored.close().get(10, TimeUnit.SECONDS);
         check(scans.get() == 1, "persisted scan does not re-read region");
+
+        // A V1 approximate box stays visible while the matching saved tag is recaptured.
+        var old = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{0,0,0,0,16,16,16}));
+        byte[] v1 = SnapshotCodec.encode(new Tiles(old.boxes(), old.representative(), true));
+        v1[0] = 1;
+        try (var db = java.sql.DriverManager.getConnection("jdbc:dh_sqlite:" + file);
+             var replace = db.prepareStatement("UPDATE snapshots SET data=? WHERE pos=?")) {
+            replace.setBytes(1, v1); replace.setLong(2, POS.asLong());
+            check(replace.executeUpdate() == 1, "seed legacy row");
+        }
+        var upgrade = new DetailStore();
+        var release = new java.util.concurrent.CompletableFuture<Void>();
+        var upgrading = new java.util.concurrent.CountDownLatch(1);
+        upgrade.open(file, (chunk, visitor) -> {
+            root.acceptAsRoot(visitor);
+            upgrading.countDown();
+            return release;
+        });
+        var legacy = (Tiles)SnapshotCodec.decode(v1);
+        check(legacy.legacyApproximation(), "legacy fallback marked for upgrade");
+        awaitSnapshot(upgrade, legacy);
+        check(legacy.equals(upgrade.model(-65, -63, -1)) && upgrading.await(5, TimeUnit.SECONDS), "lazy upgrade on model demand");
+        check(legacy.equals(upgrade.get(-65, -63, -1)), "old model remains visible during upgrade");
+        release.complete(null);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (upgrade.reading(POS.asLong()) && System.nanoTime() < end) Thread.sleep(5);
+        awaitSnapshot(upgrade, DetailSnapshot.readTiles(list.getCompound(0)));
+        check(live.equals(upgrade.get(-65, -62, -1)), "upgrade preserves exact neighbors");
+        upgrade.close().get(10, TimeUnit.SECONDS);
         Files.delete(file);
         Files.delete(dir);
+    }
+
+    private static <T> T lightWrapper(Class<T> type, String id) {
+        return type.cast(Proxy.newProxyInstance(DetailSmoke.class.getClassLoader(), new Class[]{type}, (p, method, args) -> switch (method.getName()) {
+            case "hashCode" -> id.hashCode();
+            case "equals" -> p == args[0];
+            case "allowApiModelOverride" -> id.startsWith("littletiles:");
+            case "isAir" -> id.equals("minecraft:air");
+            case "getSerialString", "toString" -> id;
+            default -> throw new AssertionError(method);
+        }));
+    }
+
+    private static void skylight() throws Exception {
+        var left = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{0,0,0,0,8,16,16}));
+        var right = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{0,8,0,0,16,16,16}));
+        var slab = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{0,0,0,0,16,1,16}));
+        long holes = DetailLighting.openings(left, 1);
+        check(Long.bitCount(holes) == 32 && DetailLighting.transmitted(15, holes, 1) == 12, "open shaft attenuates");
+        check((holes & DetailLighting.openings(right, 1)) == 0, "staggered windows block vertical rays");
+        check(DetailLighting.openings(left, 0) == 0 && DetailLighting.openings(slab, 1) == 0, "thin wall and roof block across their normal");
+        check(DetailLighting.transmitted(0, holes, 1) == 0 && DetailLighting.openings(null, 1) == 0, "no invented skylight");
+        var biome = lightWrapper(IBiomeWrapper.class, "minecraft:plains");
+        try (var source = FullDataSourceV2.createEmpty(DhSectionPos.encode((byte)6, -2, -1))) {
+            int lt = source.mapping.addIfNotPresentAndGetId(biome, lightWrapper(IBlockStateWrapper.class, "littletiles:tiles"));
+            int air = source.mapping.addIfNotPresentAndGetId(biome, lightWrapper(IBlockStateWrapper.class, "minecraft:air"));
+            int stone = source.mapping.addIfNotPresentAndGetId(biome, lightWrapper(IBlockStateWrapper.class, "minecraft:stone"));
+            var points = LongArrayList.of(FullDataPointUtil.encode(lt, 1, 4, (byte)0, (byte)15),
+                    FullDataPointUtil.encode(air, 2, 2, (byte)0, (byte)0), FullDataPointUtil.encode(stone, 1, 1, (byte)0, (byte)0));
+            STORE.publish(POS.above(3), left);
+            check(DetailLighting.throughTiles(level(), source, -65, -1, points, 2) == 12, "lit LT roof, air and dark floor");
+            STORE.publish(POS.above(3), slab);
+            check(DetailLighting.throughTiles(level(), source, -65, -1, points, 2) == 0, "full LT roof blocks sky");
+            STORE.publish(POS.above(3), left);
+            points.set(1, FullDataPointUtil.setId(points.getLong(1), stone));
+            check(DetailLighting.throughTiles(level(), source, -65, -1, points, 2) == 0, "vanilla stone blocks LT opening");
+            STORE.remove(POS.above(3));
+        }
+        var views = new ColumnRenderView[4];
+        var sets = new AdjacentColumnSets();
+        var data = LongArrayList.of(RenderDataPointUtil.createDataPoint(1, 0, RED, 12, 0, 0));
+        try (var view = ColumnRenderView.getPooled()) {
+            view.data = data; view.size = 1; view.dataOffset = 0;
+            views[EDhDirection.NORTH.compassIndex] = view;
+            check(DetailLighting.sideSky(STORE, -65, -63, -1, 1, views, sets) == 11, "neighbor sky from a lit air gap");
+            check(DetailLighting.sideSky(STORE, -65, -64, -1, 0, views, sets) == 0, "do not shine through a solid neighbor");
+            data.set(0, RenderDataPointUtil.createDataPoint(1, 0, RED, 0, 15, 0));
+            check(DetailLighting.sideSky(STORE, -65, -63, -1, 1, views, sets) == 0, "block light isn't skylight");
+        }
+        ClassNode owner = new ClassNode();
+        try (var in = FullDataToRenderDataTransformer.class.getResourceAsStream("FullDataToRenderDataTransformer.class")) {
+            new ClassReader(in).accept(owner, ClassReader.SKIP_FRAMES);
+        }
+        var column = owner.methods.stream().filter(m -> m.name.equals("setRenderColumnView")).findFirst().orElseThrow();
+        var hook = Arrays.stream(column.instructions.toArray()).filter(op -> op instanceof org.objectweb.asm.tree.MethodInsnNode call
+                && call.name.equals("getSkyLight") && call.desc.equals("(J)I")).findFirst().orElseThrow();
+        int index = column.instructions.indexOf(hook);
+        check(column.localVariables.stream().anyMatch(v -> v.name.equals("fullDataIndex") && v.desc.equals("I")
+                && column.instructions.indexOf(v.start) <= index && column.instructions.indexOf(v.end) > index), "DH sky local");
+        System.out.println("LT skylight: staggered holes, coverage, neighbor and DH hook passed");
     }
 
     private static void sharedCache() {
@@ -431,6 +553,7 @@ public final class DetailSmoke {
             return;
         }
         if (Boolean.getBoolean("belod.checkLiveFormat")) liveFormat();
+        skylight();
         sharedCache();
         savedChunk();
         persistence(transformed());
