@@ -258,7 +258,7 @@ public final class DetailStore {
     void drain(LongConsumer reload) { drain(reload, reload); }
 
     void drain(LongConsumer reload, LongConsumer local) {
-        int budget = 2;
+        int budget = dirty.size() >= 32 ? 4 : 2;
         for (var entry : dirty.entrySet()) {
             long key = entry.getKey();
             boolean neighbours = entry.getValue();

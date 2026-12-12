@@ -363,6 +363,102 @@ public final class DetailSmoke {
         check(expected.equals(store.get(-65, -63, -1)), "asynchronous database read");
     }
 
+    private static void chunkStorage() throws Exception {
+        var red = new Material("minecraft:stone", RED);
+        var blue = new Material("minecraft:stone", BLUE);
+        byte[] first = SnapshotCodec.encode(new Tiles(List.of(Box.of(0,0,0,256,128,256,red)), red, true));
+        first[0] = 1;
+        byte[] second = SnapshotCodec.encode(new Tiles(List.of(Box.of(0,0,0,256,128,256,blue)), blue, true));
+        second[0] = 1;
+        long key = SnapshotCache.chunk(POS.asLong());
+        long bottom = BlockPos.asLong(-80, -2048, -16), top = BlockPos.asLong(-65, 2047, -1);
+        var cells = java.util.Map.of(bottom, first, top, first.clone(), POS.asLong(), second);
+        byte[] packed = ChunkCodec.encode(key, cells);
+        var result = ChunkCodec.decode(key, packed);
+        check(result.size() == 3 && result.get(bottom) == result.get(top), "share equal bytes at signed Y limits");
+        check(Arrays.equals(first, result.get(top)) && Arrays.equals(second, result.get(POS.asLong())), "V1 and ARGB survive packing");
+        packed[packed.length - 1] ^= 1;
+        try {
+            ChunkCodec.decode(key, packed);
+            throw new AssertionError("accepted damaged checksum");
+        } catch (IOException expected) { /* no partial chunk */ }
+        try {
+            ChunkCodec.decode(key, Arrays.copyOf(packed, packed.length / 2));
+            throw new AssertionError("accepted truncated data");
+        } catch (IOException expected) { /* no partial chunk */ }
+
+        Class.forName("dh_sqlite.JDBC");
+        var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "migration-");
+        var file = dir.resolve("test.db");
+        String url = "jdbc:dh_sqlite:" + file;
+        try (var db = java.sql.DriverManager.getConnection(url); var table = new SnapshotTable(db);
+             var insert = db.prepareStatement("INSERT INTO snapshots VALUES(?,?,?)")) {
+            for (int i = 0; i < 65; i++) {
+                long pos = BlockPos.asLong(16 * i, -64, 0);
+                insert.setLong(1, SnapshotCache.chunk(pos));
+                insert.setLong(2, pos);
+                insert.setBytes(3, first);
+                insert.executeUpdate();
+            }
+            table.migrateBatch();
+            check(table.migrated() > 0 && table.migrated() < 65, "migration bounded and resumable");
+        }
+        try (var db = java.sql.DriverManager.getConnection(url); var table = new SnapshotTable(db)) {
+            var restored = new java.util.HashMap<Long, byte[]>();
+            table.read(0, restored::put);
+            table.read(64, restored::put);
+            check(restored.size() == 2, "mixed legacy and packed reads after restart");
+            while (table.migrating()) table.migrateBatch();
+            for (int i = 0; i < 65; i++) table.read(i, restored::put);
+            check(restored.size() == 65 && restored.values().stream().allMatch(b -> Arrays.equals(first, b)), "lossless migration");
+            try (var st = db.createStatement(); var r = st.executeQuery("SELECT count(*) FROM snapshots")) {
+                check(r.next() && r.getInt(1) == 0, "committed rows removed");
+            }
+        }
+        Files.delete(file);
+        Files.delete(dir);
+        System.out.println("Chunk storage: signed positions, paint, checksum, partial migration and restart passed");
+    }
+
+    private static void scanBurst() throws Exception {
+        var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "scan-burst-");
+        var file = dir.resolve("test.db");
+        var store = new DetailStore();
+        var started = new java.util.concurrent.CountDownLatch(8);
+        var gate = new java.util.concurrent.CompletableFuture<Void>();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        store.open(file, (chunk, visitor) -> {
+            var tag = tiles("minecraft:stone", new int[]{0,0,0,0,16,8,16});
+            tag.putString("id", "littletiles:tiles");
+            tag.putInt("x", chunk.x << 4); tag.putInt("y", -63); tag.putInt("z", chunk.z << 4);
+            var root = new CompoundTag();
+            var list = new ListTag();
+            list.add(tag);
+            root.put("block_entities", list);
+            root.acceptAsRoot(visitor);
+            calls.incrementAndGet();
+            started.countDown();
+            return gate.thenRun(() -> {});
+        });
+        var positions = new java.util.ArrayList<Long>();
+        for (int x = -64; x < 0; x += 16) for (int z = -64; z < 0; z += 16) {
+            positions.add(BlockPos.asLong(x, -63, z));
+            store.model(x, -63, z);
+        }
+        check(started.await(5, TimeUnit.SECONDS), "bounded scan window opens");
+        check(calls.get() == 8, "scan concurrency limit");
+        gate.complete(null);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (positions.stream().anyMatch(store::reading) && System.nanoTime() < end) Thread.sleep(5);
+        store.close().get(10, TimeUnit.SECONDS);
+        check(calls.get() == 16 && positions.stream().allMatch(store::contains), "all queued scans completed once");
+        var repaired = new java.util.ArrayList<Long>();
+        store.drain(k -> { throw new AssertionError("scan refreshed neighbors"); }, repaired::add);
+        check(repaired.equals(List.of(DhSectionPos.encode((byte)6, -1, -1))), "one DH refresh for sixteen MC chunks");
+        Files.delete(file);
+        Files.delete(dir);
+    }
+
     private static void savedChunk() throws Exception {
         var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "saved-chunk-");
         var file = dir.resolve("test.db");
@@ -412,10 +508,18 @@ public final class DetailSmoke {
         var old = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{0,0,0,0,16,16,16}));
         byte[] v1 = SnapshotCodec.encode(new Tiles(old.boxes(), old.representative(), true));
         v1[0] = 1;
+        Files.delete(file);
+        file = dir.resolve("legacy.db");
         try (var db = java.sql.DriverManager.getConnection("jdbc:dh_sqlite:" + file);
-             var replace = db.prepareStatement("UPDATE snapshots SET data=? WHERE pos=?")) {
-            replace.setBytes(1, v1); replace.setLong(2, POS.asLong());
-            check(replace.executeUpdate() == 1, "seed legacy row");
+             var st = db.createStatement()) {
+            st.execute("CREATE TABLE snapshots(chunk INTEGER, pos INTEGER, data BLOB, PRIMARY KEY(chunk,pos)) WITHOUT ROWID");
+            try (var insert = db.prepareStatement("INSERT INTO snapshots VALUES(?,?,?)")) {
+                insert.setLong(1, SnapshotCache.chunk(POS.asLong()));
+                insert.setLong(2, POS.asLong()); insert.setBytes(3, v1);
+                check(insert.executeUpdate() == 1, "seed legacy row");
+                insert.setLong(2, POS.above().asLong()); insert.setBytes(3, SnapshotCodec.encode(live));
+                insert.executeUpdate();
+            }
         }
         var upgrade = new DetailStore();
         var release = new java.util.concurrent.CompletableFuture<Void>();
@@ -555,6 +659,8 @@ public final class DetailSmoke {
         if (Boolean.getBoolean("belod.checkLiveFormat")) liveFormat();
         skylight();
         sharedCache();
+        chunkStorage();
+        scanBurst();
         savedChunk();
         persistence(transformed());
         textureHook();
