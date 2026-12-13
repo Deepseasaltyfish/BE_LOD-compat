@@ -77,9 +77,11 @@ public final class DetailRenderer {
         boolean diagnose = lt && normalColors && debug == ModConfigs.DebugMode.ALL;
         DetailMaterials.Surface surface = null;
         String lastState = null;
+        int runTop = level.getMinHeight() + y + height - 1;
         for (int i = 0; i < height; i++) {
             short localY = (short)(y + i);
             int worldY = level.getMinHeight() + localY;
+            int foliage = 0;
             DetailSnapshot data = store.model(worldX, worldY, worldZ);
             store.report(lt, data, dimension, worldX, worldY, worldZ);
             List<Box> boxes;
@@ -103,11 +105,13 @@ public final class DetailRenderer {
                     surface = surfaces.resolve(preview, level, textures);
                     lastState = preview.state();
                 }
+                if (preview != null && preview.argb() == -1 && surface.leaf() == DetailMaterials.LeafTint.BIOME)
+                    foliage = DetailFoliage.at(worldX, worldY, worldZ, runTop);
                 int fallback = highlight ? 0xffc040ff : diagnose ? 0xffff3020 : color;
                 for (BoxFace face : BoxFace.ALL) {
                     int index = face.direction.faceIndex;
                     int argb = preview == null ? fallback : materialColor(surface, index, preview, preview,
-                            height, color, saturation, brightness);
+                            height, color, foliage, saturation, brightness);
                     short tile = preview == null ? 0 : surface.tileIds()[index];
                     builder.addModelQuad(CUBE[face.ordinal()], x, localY, z, 0, 0, 0,
                             ColorUtil.applyShade(argb, level.getShade(face.direction)), tile,
@@ -125,6 +129,8 @@ public final class DetailRenderer {
                     surface = surfaces.resolve(material, level, textures);
                     lastState = material.state();
                 }
+                if (foliage == 0 && material.argb() == -1 && surface.leaf() == DetailMaterials.LeafTint.BIOME)
+                    foliage = DetailFoliage.at(worldX, worldY, worldZ, runTop);
                 for (BoxFace face : BoxFace.ALL) {
                     if (face.covered(box, boxes)) continue;
                     Box visible = !lt && face.axis != 1 ? exposedBed(store, worldX, worldY, worldZ, box, face) : box;
@@ -134,7 +140,7 @@ public final class DetailRenderer {
                     if (diagnose) {
                         argb = ((Tiles)data).approximate() ? 0xffffae00 : 0xff25ef78;
                     } else if (normalColors) {
-                        argb = materialColor(surface, index, material, representative, height, color, saturation, brightness);
+                        argb = materialColor(surface, index, material, representative, height, color, foliage, saturation, brightness);
                     }
                     short tile = diagnose ? 0 : surface.tileIds()[index];
                     boolean tilted = visible.tilt() != null;
@@ -153,12 +159,13 @@ public final class DetailRenderer {
     }
 
     private static int materialColor(DetailMaterials.Surface surface, int index, Material material, Material representative,
-                                     int height, int color, float saturation, float brightness) {
-        // DH has biome information at color-conversion time, not at mesh time. A cold
-        // color conversion's gray placeholder is never a usable biome tint.
-        if (height == 1 && color != DetailMaterials.MISSING && material.argb() == -1 && material.equals(representative)
+                                     int height, int color, int foliage, float saturation, float brightness) {
+        // Leaf faces use their own texture and unshaded tint, not the holder's final
+        // (possibly unrelated, already shaded or missing) representative color.
+        if (surface.leaf() == DetailMaterials.LeafTint.NONE && height == 1 && color != DetailMaterials.MISSING
+                && material.argb() == -1 && material.equals(representative)
                 && (surface.tintMask() & (1 << index)) != 0) return color;
-        int argb = surface.color(index, material.argb());
+        int argb = surface.color(index, material.argb(), foliage);
         if (saturation == 1 && brightness == 1) return argb;
         float[] hsv = ColorUtil.argbToAhsv(argb);
         return ColorUtil.ahsvToArgb(hsv[0], hsv[1], hsv[2] * saturation, hsv[3] * brightness);

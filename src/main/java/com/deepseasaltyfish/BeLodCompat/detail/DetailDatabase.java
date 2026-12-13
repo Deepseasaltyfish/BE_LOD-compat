@@ -42,7 +42,7 @@ final class DetailDatabase {
     private volatile long previewReads, emptyReads, deferredBatches;
     private int batches;
     private Long previewLoading; // guarded by store; edits cancel publication, not the read request
-    private volatile long loadedChunks, restoredCells, scannedChunks, filledCells;
+    private volatile long geometryReads, restoredCells, scannedChunks, filledCells;
     private final LongAdder skippedWrites = new LongAdder(), rejectedReads = new LongAdder();
     private final ChunkScanAccess scanner;
     private final Map<Long, Long> probes = new ConcurrentHashMap<>(); // chunk -> one confirmed model miss
@@ -217,9 +217,17 @@ final class DetailDatabase {
         return change == null ? null : change.data;
     }
 
+    int readQueueSize() { return reads.size(); }
+
+    record ReadTotals(long geometry, long previews, long deferred, long rejected) {}
+
+    ReadTotals readTotals() {
+        return new ReadTotals(geometryReads, previewReads, deferredBatches, rejectedReads.sum());
+    }
+
     String stats() {
         return "readQueue=" + reads.size() + ", rejectedReads=" + rejectedReads
-                + ", loadedChunks=" + loadedChunks + ", previewReads=" + previewReads + ", emptyReads=" + emptyReads
+                + ", loadedChunks=" + (geometryReads + previewReads) + ", previewReads=" + previewReads + ", emptyReads=" + emptyReads
                 + ", deferredBatches=" + deferredBatches + ", restoredCells=" + restoredCells
                 + ", writeQueue=" + pending.size() + ", skippedWrites=" + skippedWrites
                 + ", scanQueue=" + probes.size() + ", scannedChunks=" + scannedChunks + ", filledCells=" + filledCells
@@ -473,7 +481,6 @@ final class DetailDatabase {
                 mask = finishRead(key);
             }
             previewReads++;
-            loadedChunks++;
             if (!seen[0]) emptyReads++;
             else if (preview.cells().length != 0) store.readFinished(this, key, mask, preview.cells().length);
             return true;
@@ -503,7 +510,7 @@ final class DetailDatabase {
             malformed(invalid);
         }
         if (stopped) return;
-        loadedChunks++;
+        geometryReads++;
         restoredCells += restored[0];
         synchronized (store) {
             if (loading != null) complete.put(key, true);

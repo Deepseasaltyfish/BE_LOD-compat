@@ -1,6 +1,8 @@
 package com.deepseasaltyfish.BeLodCompat.detail;
 
 import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.*;
+import com.deepseasaltyfish.BeLodCompat.detail.DetailMaterials.LeafTint;
+import net.minecraft.world.level.FoliageColor;
 import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBlockModelOverrideEvent;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiEventParam;
@@ -97,19 +99,69 @@ public final class DetailSmoke {
                 });
     }
 
-    @SuppressWarnings("unchecked")
     private static List<BufferQuad> draw(boolean lt, int height, boolean transparent) throws Exception {
+        return draw(lt, height, transparent, (m, l, textures) -> {
+            int[] base = new int[6];
+            Arrays.fill(base, -1);
+            return new DetailMaterials.Surface(null, (byte)1, new short[]{1, 2, 3, 4, 5, 6}, base, 0);
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<BufferQuad> draw(boolean lt, int height, boolean transparent, DetailRenderer.Surfaces atlas) throws Exception {
         var constructor = LodQuadBuilder.class.getDeclaredConstructor();
         constructor.setAccessible(true);
         var builder = constructor.newInstance();
         field("doTransparency").setBoolean(builder, true);
         DetailRenderer.drawRun(builder, level(), lt, true, true, (short)63, (short)1, (short)63, (short)height,
-                POS.getX(), POS.getZ(), 0xff123456, (byte)0, (byte)15, (byte)0, 1, 1, (m, l, textures) -> {
-                    int[] base = new int[6];
-                    Arrays.fill(base, -1);
-                    return new DetailMaterials.Surface(null, (byte)1, new short[]{1, 2, 3, 4, 5, 6}, base, 0);
-                }, null, null);
+                POS.getX(), POS.getZ(), 0xff123456, (byte)0, (byte)15, (byte)0, 1, 1, atlas, null, null);
         return (List<BufferQuad>)field(transparent ? "transparentModelQuads" : "opaqueModelQuads").get(builder);
+    }
+
+    private static void foliage() throws Exception {
+        var section = com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection.class;
+        check(section.getDeclaredMethod("getAndBuildRenderData").getReturnType() == LodQuadBuilder.class
+                && section.getField("pos").getType() == long.class, "DH foliage build scope target");
+        int forest = 0xff509c32, swamp = 0xff728444;
+        check(LeafTint.SPRUCE.color(-1, swamp, -1) == FoliageColor.getEvergreenColor(), "fixed spruce");
+        check(LeafTint.BIRCH.color(-1, forest, -1) == FoliageColor.getBirchColor(), "fixed birch");
+        check(LeafTint.NONE.color(0xffeeaabb, swamp, -1) == 0xffeeaabb, "naturally colored leaves");
+        check(LeafTint.BIOME.color(0xff808080, forest, 0x80ff80ff) == 0x80804080, "LT paint replaces foliage and keeps alpha");
+        var oak = new Material("minecraft:oak_leaves", -1);
+        var log = new Material("minecraft:oak_log", -1);
+        var paint = new Material(oak.state(), 0x80cc2288);
+        var leaf = Box.of(0,0,0,64,256,256,oak);
+        STORE.publish(POS, new Tiles(List.of(leaf, Box.of(128,0,0,256,256,256,log)), log, false));
+        STORE.publish(POS.above(), new Tiles(List.of(leaf), oak, false));
+        STORE.publish(POS.above(2), new Tiles(List.of(Box.of(0,0,0,64,256,256,paint)), paint, false));
+        DetailRenderer.Surfaces atlas = (m, l, textures) -> {
+            boolean wood = m.equals(log);
+            var base = new int[6];
+            Arrays.fill(base, wood ? 0xffab8640 : -1);
+            return new DetailMaterials.Surface(null, (byte)1, new short[]{1,2,3,4,5,6}, base, wood ? 0 : 63,
+                    wood ? LeafTint.NONE : LeafTint.BIOME);
+        };
+        var mask = new DetailMaterials.Surface(null, (byte)1, new short[6], new int[]{-1,-1}, 1, LeafTint.BIOME);
+        check(mask.color(0, -1, swamp) == swamp && mask.color(1, -1, swamp) == -1, "respect untinted faces");
+        long pos = DhSectionPos.encode((byte)6, -2, -1);
+        try (var ignored = DetailFoliage.begin(pos)) {
+            DetailFoliage.record(-65, -62, -1, forest);
+            DetailFoliage.record(-65, -61, -1, swamp);
+            DetailFoliage.record(-1, -62, -1, RED); // adjacent DH section, same relative coordinates
+            try (var nested = DetailFoliage.begin(pos)) {
+                check(DetailFoliage.at(-65, -63, -1, -62) == FoliageColor.getDefaultColor(), "nested build isolation");
+            }
+            check(DetailFoliage.at(-65, -61, -1, -61) == swamp, "top run biome");
+            var quads = draw(true, 3, false, atlas);
+            check(quads.size() == 18 && quads.stream().filter(q -> q.color == forest).count() == 12
+                    && quads.stream().filter(q -> q.color == 0xffab8640).count() == 6, "merged LT run and non-representative oak");
+            var alpha = draw(true, 3, true, atlas);
+            check(alpha.size() == 6 && alpha.stream().allMatch(q -> q.y == 3 && q.color == 0x80cc2288), "painted leaves do not get a second tint");
+        }
+        check(DetailFoliage.at(-65, -63, -1, -62) == FoliageColor.getDefaultColor(), "no tint across builds");
+        for (int i = 0; i < 3; i++) STORE.remove(POS.above(i));
+        STORE.drain(k -> {});
+        System.out.println("LT foliage: merged and mixed runs, biome boundaries, fixed colors, texture, paint and alpha passed");
     }
 
     private static void marker(String id, int expected) {
@@ -466,6 +518,15 @@ public final class DetailSmoke {
         cold.close().get(10, TimeUnit.SECONDS);
         Files.delete(file);
         Files.delete(dir);
+    }
+
+    private static void zoomWindow() {
+        var zoom = new DetailStore.ZoomWindow(new DetailDatabase.ReadTotals(0, 0, 0, 0), 0);
+        check(!zoom.sample(4, 21, 0), "start zoom");
+        for (int i = 0; i < 39; i++) check(!zoom.sample(1, 0, 8), "wait for late repairs");
+        check(!zoom.sample(2, 3, 1), "combine quick repeated zooms");
+        for (int i = 0; i < 40; i++) check(zoom.sample(1, 0, 0) == (i == 39), "end once after release");
+        check(zoom.peakReads == 21 && zoom.peakDirty == 8 && zoom.held == 2 && zoom.peakZoom == 4, "zoom peaks");
     }
 
     private static void repairOrder() {
@@ -949,11 +1010,13 @@ public final class DetailSmoke {
         check(com.deepseasaltyfish.BeLodCompat.util.WorldPathUtil.serverKey("Play.Example.org", remote).equals("play.example.org_25565"),
                 "virtual host survives a different SRV endpoint");
         if (Boolean.getBoolean("belod.checkLiveFormat")) liveFormat();
+        foliage();
         skylight();
         sharedCache();
         previewIndex();
         colorReads();
         repairOrder();
+        zoomWindow();
         transition();
         chunkStorage();
         scanBurst();

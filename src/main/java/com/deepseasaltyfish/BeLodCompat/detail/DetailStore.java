@@ -355,6 +355,52 @@ public final class DetailStore {
         synchronized (fine) { return fine.size() + coarse.size(); }
     }
 
+    // Client ticks only. Keep a short tail so reads completed just after releasing
+    // the zoom key are visible. This measures our queues, not DH GPU upload time.
+    private ZoomWindow zoom;
+
+    static final class ZoomWindow {
+        final DetailDatabase.ReadTotals start;
+        final long pending;
+        int held, tail, peakReads, peakDirty;
+        double peakZoom;
+
+        ZoomWindow(DetailDatabase.ReadTotals start, long pending) {
+            this.start = start;
+            this.pending = pending;
+        }
+
+        boolean sample(double magnification, int reads, int dirty) {
+            peakReads = Math.max(peakReads, reads);
+            peakDirty = Math.max(peakDirty, dirty);
+            if (magnification > 1) {
+                peakZoom = Math.max(peakZoom, magnification);
+                held++;
+                tail = 0;
+            } else tail++;
+            return tail >= 40;
+        }
+    }
+
+    void observeZoom(String dimension, double magnification) {
+        var db = database;
+        if (db == null) return;
+        if (zoom == null) {
+            if (!(magnification > 1)) return;
+            zoom = new ZoomWindow(db.readTotals(), pendingMisses.sum());
+        }
+        if (!zoom.sample(magnification, db.readQueueSize(), dirtyCount())) return;
+        var end = db.readTotals();
+        var start = zoom.start;
+        long previews = end.previews() - start.previews();
+        LogUtils.getLogger().info("[BE_LOD] Zoom: {}, max={}x, heldTicks={}, geometryReads={}, previewReads={}, "
+                        + "pendingMisses={}, peakReadQueue={}, peakDirty={}, deferredBatches={}, rejectedReads={}",
+                dimension, Math.round(zoom.peakZoom * 100) / 100.0, zoom.held, end.geometry() - start.geometry(),
+                previews, pendingMisses.sum() - zoom.pending, zoom.peakReads, zoom.peakDirty,
+                end.deferred() - start.deferred(), end.rejected() - start.rejected());
+        zoom = null;
+    }
+
     private synchronized void logStats() {
         LogUtils.getLogger().info("[BE_LOD] Details: {}, LT model misses={}, pendingMisses={}, previewHits={}, dirty={}, {}",
                 blocks.stats(), misses.sum(), pendingMisses.sum(), previewHits.sum(), dirtyCount(),

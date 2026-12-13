@@ -19,6 +19,7 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrappe
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.FoliageColor;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -48,10 +49,43 @@ public final class DetailMaterials {
         return (IBlockStateWrapper) DhApi.Delayed.wrapperFactory.getBlockStateWrapper(new Object[]{state}, level);
     }
 
-    // Do not retain the source set in the value. DH replaces the sets on atlas reload.
-    record Surface(IBlockStateWrapper wrapper, byte id, short[] tileIds, int[] base, int tintMask) {
-        int color(int index, int argb) {
-            return argb == -1 ? base[index] : BlockDataUtil.multiplyArgb(base[index], argb);
+    // Match the vanilla 1.21.1 BlockColors registrations, not a suffix test:
+    // cherry and azalea have their own colored textures. Modded providers keep DH's path.
+    enum LeafTint {
+        NONE, BIOME, SPRUCE, BIRCH;
+
+        static LeafTint of(IBlockStateWrapper wrapper) {
+            if (!(wrapper.getWrappedMcObject() instanceof BlockState state)) return NONE;
+            var block = state.getBlock();
+            if (block == Blocks.SPRUCE_LEAVES) return SPRUCE;
+            if (block == Blocks.BIRCH_LEAVES) return BIRCH;
+            if (block == Blocks.OAK_LEAVES || block == Blocks.JUNGLE_LEAVES || block == Blocks.ACACIA_LEAVES
+                    || block == Blocks.DARK_OAK_LEAVES || block == Blocks.MANGROVE_LEAVES) return BIOME;
+            return NONE;
+        }
+
+        int color(int base, int foliage, int paint) {
+            // LT pre228: a painted box replaces the normal tint, including its alpha.
+            if (paint != -1) return BlockDataUtil.multiplyArgb(base, paint);
+            int tint = switch (this) {
+                case NONE -> -1;
+                case BIOME -> foliage;
+                case SPRUCE -> FoliageColor.getEvergreenColor();
+                case BIRCH -> FoliageColor.getBirchColor();
+            };
+            return tint == -1 ? base : BlockDataUtil.multiplyArgb(base, tint | 0xff000000);
+        }
+    }
+
+    // Do not retain the source set or a location-specific tint in the value.
+    record Surface(IBlockStateWrapper wrapper, byte id, short[] tileIds, int[] base, int tintMask, LeafTint leaf) {
+        Surface(IBlockStateWrapper wrapper, byte id, short[] tileIds, int[] base, int tintMask) {
+            this(wrapper, id, tileIds, base, tintMask, LeafTint.NONE);
+        }
+
+        int color(int index, int paint, int foliage) {
+            LeafTint tint = (tintMask & (1 << index)) == 0 ? LeafTint.NONE : leaf;
+            return tint.color(base[index], foliage, paint);
         }
     }
 
@@ -65,7 +99,8 @@ public final class DetailMaterials {
         short[] tiles = set == null ? new short[6] : set.faceTileIds;
         int[] colors = new int[6];
         int tintMask = 0;
-        boolean canTint = level.getBlockNeedsPostTinting(wrapper);
+        LeafTint leaf = LeafTint.of(wrapper);
+        boolean canTint = leaf != LeafTint.NONE || level.getBlockNeedsPostTinting(wrapper);
         for (EDhDirection face : EDhDirection.ALL) {
             BlockFaceTexture texture = TEXTURES.getFaceTexture(wrapper, face);
             if (missingSprite(texture)) {
@@ -77,7 +112,7 @@ public final class DetailMaterials {
             colors[face.faceIndex] = baseColor(texture);
             if (canTint && TEXTURES.isFaceTinted(wrapper, face)) tintMask |= 1 << face.faceIndex;
         }
-        Surface surface = new Surface(wrapper, wrapper.getMaterialId(), tiles, colors, tintMask);
+        Surface surface = new Surface(wrapper, wrapper.getMaterialId(), tiles, colors, tintMask, leaf);
         if (set != null) SURFACES.put(set, surface);
         return surface;
     }
@@ -101,13 +136,21 @@ public final class DetailMaterials {
             return;
         }
 
+        int foliage = lt && detail == 0 ? DetailFoliage.biomeColor(param.getBiomeWrapper()) : 0;
+        if (lt && detail == 0) DetailFoliage.record(x, y, z, foliage);
+
         // One color covers a whole DH run. An empty top cell must not discard visible boxes below it.
         Material material = store.representative(lt, x, y, z, detail);
         int argb = MISSING;
         if (material != null) {
             IBlockStateWrapper wrapper = wrapper(material, level);
             BlockFaceTexture top = TEXTURES.getFaceTexture(wrapper, EDhDirection.UP);
-            if (material.argb() == -1 && !missingSprite(top)) {
+            LeafTint leaf = lt && material.argb() == -1 ? LeafTint.of(wrapper) : LeafTint.NONE;
+            if (leaf != LeafTint.NONE && !missingSprite(top)) {
+                if (detail != 0) foliage = DetailFoliage.biomeColor(param.getBiomeWrapper());
+                if (!level.getBlockNeedsPostTinting(wrapper)) leaf = LeafTint.NONE;
+                argb = leaf.color(baseColor(top), foliage, material.argb());
+            } else if (material.argb() == -1 && !missingSprite(top)) {
                 var result = level.getBlockColorPreApi(wrapper, param.getBiomeWrapper(), x, y, z, param.getDataSource());
                 if (result.success && result.payload != null) argb = result.payload.getRGB();
             } else {
