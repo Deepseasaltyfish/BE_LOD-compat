@@ -194,3 +194,13 @@ tasks.register('detailDiagnosticsSmoke', JavaExec) {
     systemProperty 'belod.checkDiagnostics', 'true'
     mainClass = 'com.deepseasaltyfish.BeLodCompat.detail.DetailSmoke'
 }
+
+// Optional offline replay on checkpointed copies; never included in runClient or check.
+tasks.register('transitionReplay', JavaExec) {
+    mustRunAfter 'detailSmoke', 'detailDiagnosticsSmoke'
+    dependsOn testClasses
+    workingDir = layout.buildDirectory.get().asFile
+    classpath = sourceSets.test.output + sourceSets.main.output + sourceSets.main.compileClasspath
+    mainClass = 'com.deepseasaltyfish.BeLodCompat.detail.TransitionReplay'
+    maxHeapSize = '1536m'
+}

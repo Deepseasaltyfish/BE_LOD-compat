@@ -51,18 +51,56 @@ final class SnapshotCodec {
         return bytes.toByteArray();
     }
 
-    static DetailSnapshot decode(byte[] bytes) throws IOException {
+    // Both V1 and V2 put the representative state and paint first. Only read that
+    // prefix for color samples; model requests still validate the full geometry.
+    static PreviewValue decodePreview(byte[] bytes) throws IOException {
+        var in = input(bytes);
+        return switch (in.readUnsignedByte()) {
+            case 1 -> readRail(in);
+            case 2 -> {
+                in.readBoolean(); // approximate
+                if (paletteSize(in) != 0) yield readMaterial(in);
+                if (in.readUnsignedByte() != 0 || in.available() != 0) throw new IOException("Invalid empty tiles");
+                yield null;
+            }
+            default -> throw new IOException("Unknown snapshot type");
+        };
+    }
+
+    private static DataInputStream input(byte[] bytes) throws IOException {
         if (bytes.length > MAX_BYTES) throw new IOException("Oversize detail snapshot");
         var in = new DataInputStream(new ByteArrayInputStream(bytes));
         int version = in.readUnsignedByte();
         if (version != 1 && version != VERSION) throw new IOException("Unknown detail snapshot version");
+        return in;
+    }
+
+    private static Rail readRail(DataInputStream in) throws IOException {
+        int lo = in.readUnsignedShort(), hi = in.readUnsignedShort();
+        String bed = in.readUTF();
+        if (lo >= hi || hi > 256 || bed.length() > 256) throw new IOException("Invalid bed");
+        Rail rail = new Rail(lo, hi, bed, in.readBoolean() ? BlockPos.of(in.readLong()) : null);
+        if (in.available() != 0) throw new IOException("Trailing rail bytes");
+        return rail;
+    }
+
+    private static int paletteSize(DataInputStream in) throws IOException {
+        int size = in.readUnsignedByte();
+        if (size > 129) throw new IOException("Invalid palette size");
+        return size;
+    }
+
+    private static Material readMaterial(DataInputStream in) throws IOException {
+        String state = in.readUTF();
+        if (state.isBlank() || state.length() > 1024) throw new IOException("Invalid material");
+        return new Material(state, in.readInt());
+    }
+
+    static DetailSnapshot decode(byte[] bytes) throws IOException {
+        var in = input(bytes);
+        int version = bytes[0];
         DetailSnapshot result = switch (in.readUnsignedByte()) {
-            case 1 -> {
-                int lo = in.readUnsignedShort(), hi = in.readUnsignedShort();
-                String bed = in.readUTF();
-                if (lo >= hi || hi > 256 || bed.length() > 256) throw new IOException("Invalid bed");
-                yield new Rail(lo, hi, bed, in.readBoolean() ? BlockPos.of(in.readLong()) : null);
-            }
+            case 1 -> readRail(in);
             case 2 -> readTiles(in, version);
             default -> throw new IOException("Unknown snapshot type");
         };
@@ -72,13 +110,8 @@ final class SnapshotCodec {
 
     private static Tiles readTiles(DataInputStream in, int version) throws IOException {
         boolean approximate = in.readBoolean();
-        Material[] palette = new Material[in.readUnsignedByte()];
-        if (palette.length > 129) throw new IOException("Invalid palette size");
-        for (int i = 0; i < palette.length; i++) {
-            String state = in.readUTF();
-            if (state.isBlank() || state.length() > 1024) throw new IOException("Invalid material");
-            palette[i] = new Material(state, in.readInt());
-        }
+        Material[] palette = new Material[paletteSize(in)];
+        for (int i = 0; i < palette.length; i++) palette[i] = readMaterial(in);
         int count = in.readUnsignedByte();
         if (count > 128 || (count == 0) != (palette.length == 0)) throw new IOException("Invalid box count");
         var boxes = new ArrayList<Box>(count);

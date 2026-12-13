@@ -18,11 +18,11 @@ final class ChunkCodec {
     static final int MAX_PAYLOAD = 16 << 20;
     static final int MAX_COMPRESSED = MAX_PAYLOAD + (2 << 20);
 
-    private static int local(long pos) {
+    static int local(long pos) {
         return ((BlockPos.getY(pos) & 4095) << 8) | ((BlockPos.getZ(pos) & 15) << 4) | (BlockPos.getX(pos) & 15);
     }
 
-    private static long position(long chunk, int index) {
+    static long position(long chunk, int index) {
         return BlockPos.asLong((ChunkPos.getX(chunk) << 4) | (index & 15), index >>> 8,
                 (ChunkPos.getZ(chunk) << 4) | ((index >>> 4) & 15));
     }

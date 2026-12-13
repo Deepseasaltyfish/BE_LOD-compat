@@ -1,6 +1,7 @@
 package com.deepseasaltyfish.BeLodCompat.detail;
 
 import com.deepseasaltyfish.BeLodCompat.util.BlockDataUtil;
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.mojang.logging.LogUtils;
@@ -32,12 +33,17 @@ final class DetailDatabase {
     private final DetailStore store;
     private final Path file;
     private final ScheduledFuture<?> pump;
-    // Request mask = DH layers that actually missed this chunk. Keep space for model
-    // requests even during a flood of coarse color samples.
+    // Low bits identify the requesting layers. A D0 color sample (including DH's
+    // adjacent render sources) is NOT a request to populate the geometry cache.
+    private static final int GEOMETRY = 1 << 8;
     private final ConcurrentHashMap<Long, Integer> reads = new ConcurrentHashMap<>();
-    private final Cache<Long, Boolean> complete = CacheBuilder.newBuilder().maximumSize(16384).build();
+    private final LinkedHashSet<Long> modelQueue = new LinkedHashSet<>(), colorQueue = new LinkedHashSet<>(); // reads lock
+    private final Cache<Long, Boolean> complete = CacheBuilder.newBuilder().maximumSize(65536).build();
+    private volatile long previewReads, emptyReads, deferredBatches;
+    private int batches;
+    private Long previewLoading; // guarded by store; edits cancel publication, not the read request
     private volatile long loadedChunks, restoredCells, scannedChunks, filledCells;
-    private final LongAdder skippedWrites = new LongAdder();
+    private final LongAdder skippedWrites = new LongAdder(), rejectedReads = new LongAdder();
     private final ChunkScanAccess scanner;
     private final Map<Long, Long> probes = new ConcurrentHashMap<>(); // chunk -> one confirmed model miss
     private final Set<Long> running = new HashSet<>(); // IO lane only
@@ -68,20 +74,49 @@ final class DetailDatabase {
         pump = IO.scheduleWithFixedDelay(this::runBatch, 50, 50, TimeUnit.MILLISECONDS);
     }
 
-    void request(long pos, int detail) {
+    void request(long pos, int detail) { enqueue(pos, GEOMETRY | (1 << Math.min(detail, 7))); }
+
+    void requestColor(long pos, int detail) {
+        int layers = 1 << Math.min(detail, 7);
+        enqueue(pos, ModConfigs.Session.PREVIEW_MIB == 0 ? layers | GEOMETRY : layers);
+    }
+
+    private void enqueue(long pos, int flags) {
         if (stopped || pending(pos)) return;
         long key = chunk(pos);
         if (complete.getIfPresent(key) != null) return;
-        int bit = 1 << Math.min(detail, 7);
         Integer mask = reads.get(key);
-        if (mask != null && (mask & bit) != 0) return;
-        if (mask == null && reads.size() >= (detail == 0 ? 4096 : 2048)) return;
-        reads.merge(key, bit, (a, b) -> a | b);
+        if (mask != null && (mask & flags) == flags) return;
+        // Existing hits and already queued samples stay lock-free. Only admissions and
+        // promotions need ordering. Never hold this lock while doing IO or taking store.
+        synchronized (reads) {
+            if (stopped || complete.getIfPresent(key) != null) return;
+            mask = reads.get(key);
+            boolean exact = (flags & GEOMETRY) != 0;
+            if (mask == null && reads.size() >= (exact ? 24576 : 16384)) {
+                rejectedReads.increment();
+                return;
+            }
+            int next = mask == null ? flags : mask | flags;
+            reads.put(key, next);
+            if ((next & GEOMETRY) != 0) {
+                colorQueue.remove(key);
+                modelQueue.add(key);
+            } else colorQueue.add(key);
+        }
     }
 
-    void evicted(long chunk) {
-        complete.invalidate(chunk);
+    private int finishRead(long key) {
+        synchronized (reads) {
+            modelQueue.remove(key);
+            colorQueue.remove(key);
+            return reads.remove(key);
+        }
+    }
+
+    boolean evicted(long chunk) {
         if (loading != null && loading == chunk) loading = null;
+        return complete.asMap().remove(chunk) != null;
     }
 
     boolean reading(long pos) {
@@ -183,7 +218,9 @@ final class DetailDatabase {
     }
 
     String stats() {
-        return "readQueue=" + reads.size() + ", loadedChunks=" + loadedChunks + ", restoredCells=" + restoredCells
+        return "readQueue=" + reads.size() + ", rejectedReads=" + rejectedReads
+                + ", loadedChunks=" + loadedChunks + ", previewReads=" + previewReads + ", emptyReads=" + emptyReads
+                + ", deferredBatches=" + deferredBatches + ", restoredCells=" + restoredCells
                 + ", writeQueue=" + pending.size() + ", skippedWrites=" + skippedWrites
                 + ", scanQueue=" + probes.size() + ", scannedChunks=" + scannedChunks + ", filledCells=" + filledCells
                 + ", migratedChunks=" + migratedChunks;
@@ -194,6 +231,7 @@ final class DetailDatabase {
     // Caller serializes changes to the in-memory cache and this write buffer together.
     void change(long pos, DetailSnapshot data) {
         if (stopped) return;
+        if (previewLoading != null && previewLoading == chunk(pos)) previewLoading = null;
         // A saved copy can predate a live deletion even after the SQL tombstone commits.
         if (scanner != null && data == null) scanned.put(chunk(pos), true);
         if (pending.size() >= 32768 && !pending.containsKey(pos)) {
@@ -249,9 +287,10 @@ final class DetailDatabase {
             idleSince = 0;
             connect();
             if (!pending.isEmpty()) writeBatch();
-            if (!reads.isEmpty()) readBatch();
+            boolean deferred = !reads.isEmpty() && readBatch();
             if (!probes.isEmpty()) scanMissing();
-            if (!pending.isEmpty() || !reads.isEmpty()) resume();
+            // A deferred batch wakes on the 50 ms pump. Do not spin the shared IO lane.
+            if (!pending.isEmpty() || (!deferred && !reads.isEmpty())) resume();
         } catch (Exception | LinkageError e) {
             disable(e);
         }
@@ -262,7 +301,11 @@ final class DetailDatabase {
         stopped = true;
         pump.cancel(false);
         closeConnection();
-        reads.clear();
+        synchronized (reads) {
+            reads.clear();
+            colorQueue.clear();
+            modelQueue.clear();
+        }
         probes.clear();
         synchronized (store) {
             outgoing.clear();
@@ -349,22 +392,91 @@ final class DetailDatabase {
         return edits;
     }
 
-    private void readBatch() throws SQLException {
+    // True only when the remaining work is waiting for DH to consume earlier repairs.
+    private boolean readBatch() throws SQLException {
         int budget = 32;
         long deadline = System.nanoTime() + 12_000_000L;
-        for (int pass = 0; pass < 2; pass++) {
-            for (var request : reads.entrySet()) {
-                if (pass == 0 && (request.getValue() & 1) == 0) continue;
-                // Cluster the 4x4 MC chunks feeding a DH mesh so its refreshes coalesce.
-                for (int i = 0; i < 16; i++) {
-                    if (stopped) return;
-                    long key = sibling(request.getKey(), i);
-                    Integer mask = reads.get(key);
-                    if (mask == null || (pass == 0 && (mask & 1) == 0)) continue;
-                    readChunk(key);
-                    if (--budget == 0 || System.nanoTime() >= deadline) return;
+        while (!stopped) {
+            long first;
+            boolean exact;
+            boolean defer = store.deferGeometry();
+            synchronized (reads) {
+                if (reads.isEmpty()) return false;
+                if (defer && colorQueue.isEmpty()) {
+                    deferredBatches++;
+                    return true;
                 }
+                // FIFO within each class. Give color work a turn even during a long teleport.
+                exact = !defer && (colorQueue.isEmpty() || (!modelQueue.isEmpty() && (++batches & 3) != 0));
+                first = (exact ? modelQueue : colorQueue).getFirst();
             }
+            // Read the oldest request first, then its siblings in the same DH mesh.
+            for (int i = -1; i < 16; i++) {
+                if (stopped) return false;
+                long key = i < 0 ? first : sibling(first, i);
+                if (i >= 0 && key == first) continue;
+                Integer mask = reads.get(key);
+                if (mask == null || ((mask & GEOMETRY) != 0) != exact) continue;
+                if (exact) readChunk(key);
+                else if (!readPreview(key)) return false;
+                if (--budget == 0 || System.nanoTime() >= deadline) return false;
+            }
+        }
+        return false;
+    }
+
+    // Color-only work never inserts boxes into the model cache. A model request can
+    // promote the same chunk during decoding; keep it queued until geometry is ready.
+    private boolean readPreview(long key) throws SQLException {
+        synchronized (store) {
+            if (outgoing.containsKey(key)) return false; // commit first, never publish an old palette
+            previewLoading = key;
+        }
+        var builder = new SnapshotCache.PreviewBuilder(64);
+        boolean[] seen = {false};
+        var decoded = new IdentityHashMap<byte[], DetailSnapshot.PreviewValue>();
+        try {
+            table.read(key, (pos, bytes) -> {
+                seen[0] = true;
+                if (stopped || builder.overflow) return;
+                try {
+                    var value = decoded.get(bytes);
+                    if (value == null) {
+                        value = SnapshotCodec.decodePreview(bytes);
+                        if (decoded.size() < 8192) decoded.put(bytes, value);
+                    }
+                    builder.add(pos, value);
+                } catch (IOException invalid) { malformed(invalid); }
+            });
+        } catch (IOException invalid) { malformed(invalid); }
+        var preview = builder.build(true);
+        synchronized (store) {
+            if (previewLoading == null || stopped) return false;
+            previewLoading = null;
+            // Publish before completing the request. IR parent notifications may walk
+            // the entire preview, so keep them out of the DH workers' admission lock.
+            if (seen[0] && !builder.overflow && (reads.get(key) & GEOMETRY) == 0) {
+                store.cachePreview(key, preview);
+            }
+            int mask;
+            synchronized (reads) {
+                if ((reads.get(key) & GEOMETRY) != 0) return true;
+                if (builder.overflow) {
+                    colorQueue.remove(key);
+                    modelQueue.add(key);
+                    reads.put(key, reads.get(key) | GEOMETRY);
+                    return true;
+                }
+                // Empty SQL results are common at far sample points. They must not evict
+                // real material palettes, nor trigger mesh repairs for nonexistent data.
+                if (!seen[0]) complete.put(key, true);
+                mask = finishRead(key);
+            }
+            previewReads++;
+            loadedChunks++;
+            if (!seen[0]) emptyReads++;
+            else if (preview.cells().length != 0) store.readFinished(this, key, mask, preview.cells().length);
+            return true;
         }
     }
 
@@ -396,7 +508,7 @@ final class DetailDatabase {
         synchronized (store) {
             if (loading != null) complete.put(key, true);
             loading = null;
-            int layers = reads.remove(key);
+            int layers = finishRead(key);
             // A known SQL miss awaiting vanilla data is still magenta. Do not rebuild
             // the same debug mesh a second time just to display that intermediate state.
             Long probe = probes.get(key);

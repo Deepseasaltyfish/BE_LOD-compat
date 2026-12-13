@@ -49,7 +49,7 @@ public final class DetailRenderer {
                                int detail, int relX, int relZ, long data, Surfaces surfaces) {
         boolean lt = BlockDataUtil.isLtState(serial);
         if (!lt && !BlockDataUtil.isIrState(serial)) return original;
-        if (lt && ModConfigs.Session.DEBUG_COLORS) return null;
+        if (lt && ModConfigs.Session.debug() == ModConfigs.DebugMode.ALL) return null;
         int x = DhSectionPos.getMinCornerBlockX(section) + (relX << detail);
         int z = DhSectionPos.getMinCornerBlockZ(section) + (relZ << detail);
         int y = level.getMinHeight() + RenderDataPointUtil.getYMax(data) - 1;
@@ -73,7 +73,8 @@ public final class DetailRenderer {
         String dimension = level.getDimensionName();
         DetailStore store = DetailStore.forLevel(dimension);
         // Consecutive boxes often share a state, even if every one has a different paint.
-        boolean diagnose = lt && normalColors && ModConfigs.Session.DEBUG_COLORS;
+        var debug = ModConfigs.Session.debug();
+        boolean diagnose = lt && normalColors && debug == ModConfigs.DebugMode.ALL;
         DetailMaterials.Surface surface = null;
         String lastState = null;
         for (int i = 0; i < height; i++) {
@@ -92,11 +93,25 @@ public final class DetailRenderer {
                 boxes = List.of(Box.of(0, rail.bottom(), 0, 256, rail.top(), 256, representative));
             } else {
                 // Missing data is not an empty block, and must not swallow the rest of a run.
-                int fallback = color;
-                if (diagnose) fallback = store.reading(BlockPos.asLong(worldX, worldY, worldZ)) ? 0xffc040ff : 0xffff3020;
+                long key = BlockPos.asLong(worldX, worldY, worldZ);
+                boolean stats = lt && (debug != ModConfigs.DebugMode.OFF || ModConfigs.debugLogging);
+                boolean pending = stats && store.reading(key);
+                boolean highlight = pending && normalColors && debug != ModConfigs.DebugMode.OFF;
+                Material preview = lt && normalColors && !diagnose && !highlight ? store.preview(key) : null;
+                if (stats) store.reportMiss(pending, preview != null);
+                if (preview != null && !preview.state().equals(lastState)) {
+                    surface = surfaces.resolve(preview, level, textures);
+                    lastState = preview.state();
+                }
+                int fallback = highlight ? 0xffc040ff : diagnose ? 0xffff3020 : color;
                 for (BoxFace face : BoxFace.ALL) {
+                    int index = face.direction.faceIndex;
+                    int argb = preview == null ? fallback : materialColor(surface, index, preview, preview,
+                            height, color, saturation, brightness);
+                    short tile = preview == null ? 0 : surface.tileIds()[index];
                     builder.addModelQuad(CUBE[face.ordinal()], x, localY, z, 0, 0, 0,
-                            ColorUtil.applyShade(fallback, level.getShade(face.direction)), (short)0, materialId, sky, light, false);
+                            ColorUtil.applyShade(argb, level.getShade(face.direction)), tile,
+                            preview == null ? materialId : surface.id(), sky, light, false);
                 }
                 continue;
             }
@@ -119,16 +134,7 @@ public final class DetailRenderer {
                     if (diagnose) {
                         argb = ((Tiles)data).approximate() ? 0xffffae00 : 0xff25ef78;
                     } else if (normalColors) {
-                        // DH has biome information at color-conversion time, not at mesh time.
-                        boolean useLodTint = height == 1 && material.argb() == -1 && material.equals(representative)
-                                && (surface.tintMask() & (1 << index)) != 0;
-                        if (!useLodTint) {
-                            argb = surface.color(index, material.argb());
-                            if (saturation != 1 || brightness != 1) {
-                                float[] hsv = ColorUtil.argbToAhsv(argb);
-                                argb = ColorUtil.ahsvToArgb(hsv[0], hsv[1], hsv[2] * saturation, hsv[3] * brightness);
-                            }
-                        }
+                        argb = materialColor(surface, index, material, representative, height, color, saturation, brightness);
                     }
                     short tile = diagnose ? 0 : surface.tileIds()[index];
                     boolean tilted = visible.tilt() != null;
@@ -146,10 +152,23 @@ public final class DetailRenderer {
         }
     }
 
+    private static int materialColor(DetailMaterials.Surface surface, int index, Material material, Material representative,
+                                     int height, int color, float saturation, float brightness) {
+        // DH has biome information at color-conversion time, not at mesh time. A cold
+        // color conversion's gray placeholder is never a usable biome tint.
+        if (height == 1 && color != DetailMaterials.MISSING && material.argb() == -1 && material.equals(representative)
+                && (surface.tintMask() & (1 << index)) != 0) return color;
+        int argb = surface.color(index, material.argb());
+        if (saturation == 1 && brightness == 1) return argb;
+        float[] hsv = ColorUtil.argbToAhsv(argb);
+        return ColorUtil.ahsvToArgb(hsv[0], hsv[1], hsv[2] * saturation, hsv[3] * brightness);
+    }
+
     private static Box exposedBed(DetailStore store, int x, int y, int z, Box box, BoxFace face) {
         int step = face.positive ? 1 : -1;
         if (face.axis == 0) x += step; else z += step;
-        if (!(store.get(x, y, z) instanceof Rail other) || store.bed(other, x, z) == null) return box;
+        Rail other = store.peekRail(x, y, z);
+        if (other == null || !store.occludesBed(other)) return box;
         int bottom = box.min(1), top = box.max(1);
         if (other.bottom() <= bottom) bottom = Math.max(bottom, other.top());
         else if (other.top() >= top) top = Math.min(top, other.bottom());

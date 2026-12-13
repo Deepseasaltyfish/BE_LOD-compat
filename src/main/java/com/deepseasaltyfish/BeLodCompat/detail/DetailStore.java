@@ -12,6 +12,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.storage.ChunkScanAccess;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,19 +24,21 @@ public final class DetailStore {
     private static final ConcurrentHashMap<String, DetailStore> LEVELS = new ConcurrentHashMap<>();
     private volatile DetailDatabase database;
     private final SnapshotCache blocks;
-    private final LongAdder misses = new LongAdder();
+    private final LongAdder misses = new LongAdder(), pendingMisses = new LongAdder(), previewHits = new LongAdder();
     private int ticks;
 
     DetailStore() { this((long)ModConfigs.Session.CACHE_MIB << 20); }
 
     DetailStore(long bytes) {
-        blocks = new SnapshotCache(bytes, key -> {
-            if (database != null) database.evicted(key);
-        });
+        blocks = new SnapshotCache(bytes, key -> database != null && database.evicted(key));
     }
 
     private final Cache<Long, Integer> observed = CacheBuilder.newBuilder().maximumSize(4096).build();
-    private final ConcurrentHashMap<Long, Boolean> dirty = new ConcurrentHashMap<>();
+    // Re-running a hash table iterator every tick can starve the same sections forever.
+    // Repeated notifications merge in place, never jumping ahead of older repairs.
+    private final LinkedHashMap<Long, Boolean> fine = new LinkedHashMap<>(), coarse = new LinkedHashMap<>();
+    private int repairTurn;
+    private long lastDrain = System.nanoTime(); // guarded by fine
     private final Cache<Long, Set<Long>> dependentRegions = CacheBuilder.newBuilder().maximumSize(8192).build();
 
     public static DetailStore forLevel(String dimension) {
@@ -80,7 +83,7 @@ public final class DetailStore {
         if (data instanceof Tiles tiles) data = tiles.forCurrentSettings();
         blocks.put(key, data);
         if (!contains(key)) return false;
-        if (data instanceof Rail) invalidateChildren(key);
+        if (data instanceof Rail) invalidateChildren(key, false);
         return true;
     }
 
@@ -96,15 +99,29 @@ public final class DetailStore {
 
     synchronized boolean fill(DetailDatabase source, long key, DetailSnapshot data) {
         if (source != database || source.pending(key) || !needsSavedData(key) || !source.canFill(SnapshotCache.chunk(key))) return false;
+        blocks.forgetPreview(key);
         data = blocks.put(key, data);
         source.change(key, data);
-        if (data instanceof Rail) invalidateChildren(key);
+        if (data instanceof Rail) invalidateChildren(key, false);
         return true;
+    }
+
+    void cachePreview(long chunk, SnapshotCache.Preview preview) {
+        blocks.cachePreview(chunk, preview);
+        // A loaded parent may supply the bed for IR children in another DH section.
+        if (dependentRegions.size() == 0) return;
+        for (int i = 0; i < preview.cells().length; i++) {
+            if (preview.value(i) instanceof Rail rail && !rail.bed().isEmpty()) {
+                invalidateChildren(ChunkCodec.position(chunk, preview.local(i)), false);
+            }
+        }
     }
 
     // Called under the store monitor once per completed chunk, not once per decoded BE.
     void readFinished(DetailDatabase source, long chunk, int layers, int restored) {
-        if (source != database || (restored == 0 && !ModConfigs.Session.DEBUG_COLORS)) return;
+        if (source != database) return;
+        // A zero-row completion only needs to clear pending diagnostics on model meshes.
+        if (restored == 0) layers &= ModConfigs.Session.debug() == ModConfigs.DebugMode.OFF ? 0 : 1;
         int x = ChunkPos.getX(chunk) << 4, z = ChunkPos.getZ(chunk) << 4;
         invalidate(region(x, z), layers & 0x7f, false);
     }
@@ -117,26 +134,56 @@ public final class DetailStore {
     // Only the model hook knows that this exact position should contain a holder. Never
     // scan save files for sparse coarse color samples or the neighbours of a rail bed.
     DetailSnapshot model(int x, int y, int z) {
-        DetailSnapshot data = get(x, y, z);
+        long key = BlockPos.asLong(x, y, z);
+        observe(x, z, 0);
+        DetailSnapshot data = lookup(key);
         DetailDatabase db = database;
-        if (db != null && (data == null || needsUpgrade(data))) db.missingModel(BlockPos.asLong(x, y, z));
+        if (db != null && (data == null || needsUpgrade(data))) db.missingModel(key);
         return data;
     }
 
     private DetailSnapshot lookup(long key) {
         DetailSnapshot data = blocks.get(key, true);
+        if (data != null) return data;
+        var preview = blocks.preview(key);
+        if (preview != null && preview.lookup(key) instanceof Rail rail) return rail;
+        return requestSnapshot(key);
+    }
+
+    private DetailSnapshot requestSnapshot(long key) {
         DetailDatabase db = database;
-        if (data == null && db != null) {
-            data = db.buffered(key);
-            if (data == null) db.request(key, 0);
-        }
-        return data;
+        if (db == null) return null;
+        DetailSnapshot buffered = db.buffered(key);
+        if (buffered != null) return buffered;
+        db.request(key, 0);
+        // The IO thread may have just completed a different layer's request for this chunk.
+        return blocks.get(key, true);
+    }
+
+    // A side-culling probe is not evidence of a rail. It must not pull a neighboring
+    // chunk into the model cache, especially at LT/IR boundaries.
+    Rail peekRail(int x, int y, int z) {
+        long key = BlockPos.asLong(x, y, z);
+        DetailSnapshot data = blocks.get(key, false);
+        if (data != null) return data instanceof Rail rail ? rail : null;
+        var preview = blocks.preview(key);
+        return preview != null && preview.lookup(key) instanceof Rail rail ? rail : null;
+    }
+
+    Material preview(long key) {
+        var preview = blocks.preview(key);
+        return preview == null ? null : preview.get(key);
+    }
+
+    void reportMiss(boolean pending, boolean preview) {
+        misses.increment();
+        if (pending) pendingMisses.increment();
+        if (preview) previewHits.increment();
     }
 
     private final Set<String> reported = ConcurrentHashMap.newKeySet();
 
     void report(boolean lt, DetailSnapshot data, String dimension, int x, int y, int z) {
-        if (lt && !(data instanceof Tiles) && (ModConfigs.Session.DEBUG_COLORS || ModConfigs.debugLogging)) misses.increment();
         if (!ModConfigs.debugLogging) return;
         String status = lt ? (data instanceof Tiles t ? (t.approximate() ? "LT reduced" : "LT exact") : "LT missing snapshot")
                 : (data instanceof Rail ? "IR snapshot" : "IR fallback");
@@ -173,35 +220,45 @@ public final class DetailStore {
     // DH supplies the minimum corner of a downsampled cell, not the position of the winning block.
     // Both the color event and the textured box path must pick the same state AND paint.
     Material representative(boolean lt, int x, int y, int z, int detail) {
-        if (detail <= 0) return material(lt, get(x, y, z), x, z);
         observe(x, z, detail);
+        if (detail <= 0) return sample(lt, x, y, z, 0);
         int width = 1 << detail;
         int samples = Math.min(4, width);
         MaterialVotes votes = new MaterialVotes();
-        DetailDatabase db = database;
-        boolean requested = false;
         for (int dz = 0; dz < samples; dz++) {
             int sz = z + dz * (width - 1) / (samples - 1);
             for (int dx = 0; dx < samples; dx++) {
                 int sx = x + dx * (width - 1) / (samples - 1);
-                long key = BlockPos.asLong(sx, y, sz);
-                // Through 16x16 all samples share one chunk. Only enqueue it once, not 16 times.
-                DetailSnapshot data = blocks.get(key, false);
-                if (data == null && db != null) data = db.buffered(key);
-                if (data == null && !requested && db != null) {
-                    db.request(key, detail);
-                    requested = detail <= 4;
-                }
-                Material m = material(lt, data, sx, sz);
+                Material m = sample(lt, sx, y, sz, detail);
                 if (m != null) votes.add(m, 1);
             }
         }
         return votes.winner();
     }
 
-    private Material material(boolean lt, DetailSnapshot data, int x, int z) {
-        if (lt) return data instanceof Tiles tiles ? tiles.representative() : null;
-        return data instanceof Rail rail ? bed(rail, x, z) : null;
+    private Material sample(boolean lt, int x, int y, int z, int detail) {
+        long key = BlockPos.asLong(x, y, z);
+        PreviewValue value = sampleValue(key, detail);
+        if (lt) return value instanceof Material m ? m : null;
+        return value instanceof Rail rail ? bed(rail, x, z, detail) : null;
+    }
+
+    private PreviewValue sampleValue(long key, int detail) {
+        var data = blocks.get(key, false);
+        if (data != null) return data.previewValue();
+        var db = database;
+        if (db != null && db.pending(key)) {
+            var buffered = db.buffered(key);
+            if (buffered != null) return buffered.previewValue();
+            if (db.pending(key)) return null; // deletion not yet committed
+        }
+        var preview = blocks.preview(key);
+        if (preview != null) {
+            PreviewValue value = preview.lookup(key);
+            if (value != null || preview.complete()) return value;
+        }
+        if (db != null) db.requestColor(key, detail);
+        return null;
     }
 
     public boolean capture(BlockPos pos, CompoundTag root, boolean lt, boolean mainRail) {
@@ -217,6 +274,7 @@ public final class DetailStore {
         if (next == null) return false;
         long key = pos.asLong();
         if (next.equals(blocks.get(key, false))) return true;
+        blocks.forgetPreview(key);
         next = blocks.put(key, next);
         if (database != null) database.change(key, next);
         changed(pos);
@@ -224,6 +282,7 @@ public final class DetailStore {
     }
 
     public synchronized void remove(BlockPos pos) {
+        blocks.forgetPreview(pos.asLong());
         blocks.remove(pos.asLong());
         if (database != null) database.change(pos.asLong(), null);
         changed(pos);
@@ -231,12 +290,16 @@ public final class DetailStore {
 
     private void changed(BlockPos pos) {
         invalidateRegion(region(pos.getX(), pos.getZ()));
-        invalidateChildren(pos.asLong());
+        invalidateChildren(pos.asLong(), true);
     }
 
-    private void invalidateChildren(long key) {
+    private void invalidateChildren(long key, boolean neighbours) {
         Set<Long> children = dependentRegions.getIfPresent(key);
-        if (children != null) children.forEach(this::invalidateRegion);
+        if (children == null) return;
+        for (long region : children) {
+            Integer mask = observed.getIfPresent(region);
+            if (mask != null) invalidate(region, mask, neighbours);
+        }
     }
 
     private void invalidateRegion(long region) {
@@ -246,35 +309,61 @@ public final class DetailStore {
 
     private void invalidate(long region, int mask, boolean neighbours) {
         int x = (int)(region >> 32), z = (int)region;
-        for (int bits = mask; bits != 0 && dirty.size() < 4096; bits &= bits - 1) {
+        for (int bits = mask; bits != 0; bits &= bits - 1) {
             int detail = Integer.numberOfTrailingZeros(bits);
             long section = DhSectionPos.encode((byte)(DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL + detail), x >> detail, z >> detail);
             // Live edits still need DH's neighbour refresh. Disk reads only repair this mesh.
-            if (neighbours) dirty.put(section, true);
-            else dirty.putIfAbsent(section, false);
+            var queue = detail == 0 ? fine : coarse;
+            synchronized (fine) {
+                if (queue.size() >= 4096 && !queue.containsKey(section)) continue;
+                if (neighbours) queue.put(section, true);
+                else queue.putIfAbsent(section, false);
+            }
         }
     }
 
     void drain(LongConsumer reload) { drain(reload, reload); }
 
-    void drain(LongConsumer reload, LongConsumer local) {
-        int budget = dirty.size() >= 32 ? 4 : 2;
-        for (var entry : dirty.entrySet()) {
-            long key = entry.getKey();
-            boolean neighbours = entry.getValue();
-            if (!dirty.remove(key, neighbours)) continue;
-            (neighbours ? reload : local).accept(key);
-            if (--budget == 0) break;
+    // With a full cache, unbounded read-ahead can evict geometry before DH gets
+    // its first chance to build that mesh. Never make offline readers depend on ticks.
+    synchronized boolean deferGeometry() {
+        if (!blocks.nearLimit()) return false;
+        synchronized (fine) {
+            return fine.size() >= 48 && System.nanoTime() - lastDrain < 500_000_000L;
         }
-        if ((ModConfigs.Session.DEBUG_COLORS || ModConfigs.debugLogging) && ++ticks % 200 == 0) logStats();
+    }
+
+    void drain(LongConsumer reload, LongConsumer local) {
+        int budget;
+        synchronized (fine) {
+            lastDrain = System.nanoTime();
+            budget = fine.size() + coarse.size() >= 32 ? 4 : 2;
+        }
+        while (budget-- > 0) {
+            java.util.Map.Entry<Long, Boolean> entry;
+            synchronized (fine) {
+                boolean prioritizeFine = coarse.isEmpty() || (!fine.isEmpty() && (++repairTurn & 3) != 0);
+                entry = (prioritizeFine ? fine : coarse).pollFirstEntry();
+            }
+            if (entry == null) break;
+            (entry.getValue() ? reload : local).accept(entry.getKey());
+        }
+        if ((ModConfigs.Session.debug() != ModConfigs.DebugMode.OFF || ModConfigs.debugLogging) && ++ticks % 200 == 0) logStats();
+    }
+
+    int dirtyCount() {
+        synchronized (fine) { return fine.size() + coarse.size(); }
     }
 
     private synchronized void logStats() {
-        LogUtils.getLogger().info("[BE_LOD] Details: {}, LT model misses={}, dirty={}, {}", blocks.stats(),
-                misses.sum(), dirty.size(), database == null ? "memory only" : database.stats());
+        LogUtils.getLogger().info("[BE_LOD] Details: {}, LT model misses={}, pendingMisses={}, previewHits={}, dirty={}, {}",
+                blocks.stats(), misses.sum(), pendingMisses.sum(), previewHits.sum(), dirtyCount(),
+                database == null ? "memory only" : database.stats());
     }
 
-    public Material bed(Rail rail, int x, int z) {
+    public Material bed(Rail rail, int x, int z) { return bed(rail, x, z, 0); }
+
+    private Material bed(Rail rail, int x, int z, int detail) {
         if (ModConfigs.overrideIrRailBlock) return new Material(ModConfigs.getValidatedOverrideId(), -1);
         String id = rail.bed();
         if (rail.parent() != null) {
@@ -285,9 +374,27 @@ public final class DetailStore {
                 if (regions.size() < 64) regions.add(childRegion);
             }
             if ((id.isEmpty() || ModConfigs.getIrDataFromParentDirectly)
-                    && lookup(key) instanceof Rail parent && !parent.bed().isEmpty()) id = parent.bed();
+                    && sampleValue(key, detail) instanceof Rail parent && !parent.bed().isEmpty()) id = parent.bed();
         }
-        if (id.isEmpty() || (ModConfigs.replaceIrIfAir && id.equals("minecraft:air"))) id = ModConfigs.getValidatedOverrideId();
+        id = bedId(id);
         return id.equals("minecraft:air") ? null : new Material(id, -1);
+    }
+
+    private static String bedId(String id) {
+        return id.isEmpty() || (ModConfigs.replaceIrIfAir && id.equals("minecraft:air")) ? ModConfigs.getValidatedOverrideId() : id;
+    }
+
+    // An unknown neighbor is not an occluder. Even an already cached gag rail
+    // must not enqueue its parent just to decide whether to hide a side face.
+    boolean occludesBed(Rail rail) {
+        if (ModConfigs.overrideIrRailBlock) return true;
+        String id = rail.bed();
+        BlockPos parent = rail.parent();
+        if (parent != null && (id.isEmpty() || ModConfigs.getIrDataFromParentDirectly)) {
+            Rail main = peekRail(parent.getX(), parent.getY(), parent.getZ());
+            if (main == null) return false;
+            if (!main.bed().isEmpty()) id = main.bed();
+        }
+        return !bedId(id).equals("minecraft:air");
     }
 }

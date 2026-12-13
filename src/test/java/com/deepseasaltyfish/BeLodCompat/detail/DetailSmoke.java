@@ -47,6 +47,7 @@ public final class DetailSmoke {
     private static final DetailStore STORE;
     static {
         ModConfigs.detailDebugColors = Boolean.getBoolean("belod.checkDiagnostics");
+        if (ModConfigs.detailDebugColors) ModConfigs.detailCacheMiB = 16;
         STORE = DetailStore.forLevel(DIMENSION);
     }
 
@@ -145,6 +146,19 @@ public final class DetailSmoke {
             }
         }
         check(count == 1, "DH faceTileIds access");
+        int calls = 0;
+        for (var op : build.instructions) {
+            if (!(op instanceof org.objectweb.asm.tree.MethodInsnNode call) || !call.owner.equals(owner.name)
+                    || !call.name.equals("addRenderDataPointToBuilder")) continue;
+            calls++;
+            int pc = build.instructions.indexOf(call);
+            for (String name : List.of("renderSet", "modelSet", "data", "relX", "relZ", "thisDetailLevel")) {
+                check(build.localVariables.stream().anyMatch(v -> v.name.equals(name)
+                        && build.instructions.indexOf(v.start) <= pc && build.instructions.indexOf(v.end) > pc),
+                        "transition hook local " + name);
+            }
+        }
+        check(calls == 1, "single DH render-point dispatch site");
     }
 
     private static void boxTextures() {
@@ -303,6 +317,7 @@ public final class DetailSmoke {
         for (DetailSnapshot value : List.of(slope, rail, empty)) {
             byte[] bytes = SnapshotCodec.encode(value);
             check(value.equals(SnapshotCodec.decode(bytes)), "codec round trip");
+            check(java.util.Objects.equals(value.previewValue(), SnapshotCodec.decodePreview(bytes)), "palette prefix round trip");
             try {
                 SnapshotCodec.decode(Arrays.copyOf(bytes, bytes.length - 1));
                 throw new AssertionError("truncated payload accepted");
@@ -351,6 +366,9 @@ public final class DetailSmoke {
             tiny.publish(POS.east(32 + round * 16), slope);
             tiny.publish(POS.east(128 + round * 16), slope);
             check(!tiny.contains(POS.asLong()), "test forced whole chunk eviction");
+            check(slope.representative().equals(tiny.representative(true, -65, -63, -1, 0)), "evicted LT keeps its material");
+            check(slope.representative().equals(tiny.representative(true, -66, -63, -2, 1)), "sparse preview votes");
+            check(!tiny.reading(POS.asLong()), "preview and known holes do not reload geometry for color only");
         }
         tiny.close().get(10, TimeUnit.SECONDS);
         Files.delete(file);
@@ -361,6 +379,121 @@ public final class DetailSmoke {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (store.get(-65, -63, -1) == null && System.nanoTime() < until) Thread.sleep(10);
         check(expected.equals(store.get(-65, -63, -1)), "asynchronous database read");
+    }
+
+    private static void previewIndex() {
+        long chunk = SnapshotCache.chunk(POS.asLong());
+        for (int count : new int[]{4096, 4097}) {
+            var builder = new SnapshotCache.PreviewBuilder(8);
+            for (int i = 0; i < count; i++) {
+                // Reverse order across the signed Y boundary, including both extreme heights.
+                long key = BlockPos.asLong(-65 - (i >>> 12), 2047 - (i & 4095), -1);
+                builder.add(key, new Material("minecraft:stone", RED + i));
+            }
+            var preview = builder.build(true);
+            check((preview.wideIds() != null) == (count > 4096), "wide palette threshold");
+            for (int i = 0; i < count; i++) {
+                long key = BlockPos.asLong(-65 - (i >>> 12), 2047 - (i & 4095), -1);
+                check(preview.get(key).argb() == RED + i, "signed height and palette index");
+                check(preview.lookup(ChunkCodec.position(chunk, preview.local(i))) == preview.value(i), "preview reverse index");
+            }
+            check(preview.lookup(POS.north().asLong()) == null, "hole next to a packed cell");
+        }
+    }
+
+    private static void awaitReads(DetailStore store, BlockPos pos) throws Exception {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (store.reading(pos.asLong()) && System.nanoTime() < until) Thread.sleep(5);
+        synchronized (store) { check(!store.reading(pos.asLong()), "read did not finish"); }
+    }
+
+    private static void colorReads() throws Exception {
+        var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "color-smoke-");
+        var file = dir.resolve("test.db");
+        var paint = new Material("minecraft:stone", BLUE);
+        var tiles = new Tiles(List.of(Box.of(0,0,0,256,128,256,paint)), paint, false);
+        var child = new Rail(0, 52, "", POS.east());
+        var parent = new Rail(0, 32, "minecraft:gravel", null);
+        var writer = new DetailStore();
+        writer.open(file);
+        writer.publish(POS, tiles);
+        writer.publish(POS.above(), child);
+        writer.publish(POS.east(), parent);
+        writer.close().get(10, TimeUnit.SECONDS);
+
+        var store = new DetailStore();
+        store.open(file);
+        store.representative(true, -66, -63, -2, 1);
+        awaitReads(store, POS);
+        check(paint.equals(store.representative(true, -65, -63, -1, 0)), "D0 color reuses coarse palette and paint");
+        check(!store.contains(POS.asLong()) && !store.reading(POS.asLong()), "color did not load geometry");
+        check(child.equals(store.model(-65, -62, -1)) && !store.reading(POS.asLong()), "IR preview supplies bed height");
+        synchronized (store) {
+            check(store.peekRail(-64, -63, -1) == null && !store.reading(POS.east().asLong()), "culling cannot queue a read");
+            check(!store.occludesBed(child) && !store.reading(POS.east().asLong()), "culling cannot request an IR parent");
+            store.bed(child, -65, -1);
+            check(store.reading(POS.east().asLong()), "parent lookup requests palette");
+        }
+        awaitReads(store, POS.east());
+        check(store.occludesBed(child), "known bed occludes shared face");
+        check(parent.bed().equals(store.bed(child, -65, -1).state()) && !store.contains(POS.east().asLong()), "cross-section parent preview");
+        var local = new java.util.ArrayList<Long>();
+        while (store.dirtyCount() != 0) store.drain(k -> { throw new AssertionError("palette reloaded neighbors"); }, local::add);
+        check(local.contains(DhSectionPos.encode((byte)6, -2, -1)), "parent preview repairs child mesh");
+        store.model(-65, -63, -1);
+        awaitReads(store, POS);
+        check(store.contains(POS.asLong()) && tiles.equals(store.model(-65, -63, -1)), "model loads geometry after palette");
+        store.close().get(10, TimeUnit.SECONDS);
+
+        var cold = new DetailStore();
+        cold.open(file);
+        synchronized (cold) { // prevent the worker from publishing between requests
+            cold.representative(true, -66, -63, -2, 1);
+            cold.model(-65, -63, -1);
+        }
+        awaitReads(cold, POS);
+        check(cold.contains(POS.asLong()) && cold.dirtyCount() == 2, "promotion preserves model and coarse repairs");
+        cold.publish(POS, parent);
+        var edits = new java.util.ArrayList<Long>();
+        cold.drain(edits::add, k -> { throw new AssertionError("edit lost neighbor refresh"); });
+        check(edits.size() == 2, "edit upgrades both pending repairs in place");
+        cold.representative(true, 0, 0, 0, 0);
+        awaitReads(cold, BlockPos.ZERO);
+        synchronized (cold) {
+            cold.representative(true, 0, 0, 0, 0);
+            check(!cold.reading(0) && cold.dirtyCount() == 0, "empty samples do not poll or repair");
+        }
+        cold.close().get(10, TimeUnit.SECONDS);
+        Files.delete(file);
+        Files.delete(dir);
+    }
+
+    private static void repairOrder() {
+        var store = new DetailStore();
+        var repairs = new java.util.ArrayList<Long>();
+        for (int i = 0; i < 8; i++) {
+            store.model(64 * i, 0, 0);
+            store.remove(new BlockPos(64 * i, 0, 0));
+        }
+        store.representative(true, -128, 0, 0, 1);
+        store.remove(new BlockPos(-128, 0, 0));
+        for (int i = 0; i < 5; i++) {
+            store.remove(BlockPos.ZERO); // noisy section cannot jump the queue
+            store.drain(repairs::add);
+        }
+        check(repairs.remove(3) == DhSectionPos.encode((byte)7, -1, 0), "coarse repair cannot starve");
+        for (int i = 0; i < 8; i++) check(repairs.get(i) == DhSectionPos.encode((byte)6, i, 0), "FIFO repair " + i);
+
+        var small = new DetailStore(800);
+        var empty = new Tiles(List.of(), null, false);
+        for (int i = 0; i < 52; i++) {
+            small.model(64 * i, 0, 0);
+            small.publish(new BlockPos(64 * i, 0, 0), empty);
+        }
+        small.drain(k -> {});
+        check(small.dirtyCount() == 48 && small.deferGeometry(), "busy cache limits read-ahead");
+        small.drain(k -> {});
+        check(!small.deferGeometry(), "repair progress reopens admission");
     }
 
     private static void chunkStorage() throws Exception {
@@ -530,6 +663,7 @@ public final class DetailSmoke {
             return release;
         });
         var legacy = (Tiles)SnapshotCodec.decode(v1);
+        check(legacy.representative().equals(SnapshotCodec.decodePreview(v1)), "V1 preview paint");
         check(legacy.legacyApproximation(), "legacy fallback marked for upgrade");
         awaitSnapshot(upgrade, legacy);
         check(legacy.equals(upgrade.model(-65, -63, -1)) && upgrading.await(5, TimeUnit.SECONDS), "lazy upgrade on model demand");
@@ -631,6 +765,117 @@ public final class DetailSmoke {
         }
     }
 
+    // Test-only C probe. Submit the planned cells through our real model path into DH's
+    // vertex writer at both parent sizes. Never install a live mixin from a test.
+    private static void transition() throws Exception {
+        var checkFace = ColumnModel.class.getDeclaredMethod("hasFullFace", BlockRenderSet.class, EDhDirection.class);
+        checkFace.setAccessible(true);
+        check(Boolean.TRUE.equals(checkFace.invoke(null, null, EDhDirection.UP)), "DH treats missing neighbor render sets as solid");
+        var palette = TransitionProbe.Kind.values();
+        var air = TransitionProbe.Kind.AIR;
+        var lt = TransitionProbe.Kind.LT;
+        var other = TransitionProbe.Kind.OTHER;
+        var red = new Material("minecraft:stone", RED);
+        var blue = new Material("minecraft:stone", BLUE);
+        var slab = new Tiles(List.of(Box.of(0, 0, 0, 256, 128, 256, red)), red, false);
+        var glass = new Tiles(List.of(Box.of(0, 0, 0, 256, 256, 256, blue)), blue, false);
+        var start = new TransitionProbe.Cell(0, 0, 0, slab);
+        var second = new TransitionProbe.Cell(1, 0, 0, slab);
+        var afterGap = new TransitionProbe.Cell(3, 0, 0, slab);
+        var painted = new Tiles(List.of(Box.of(0, 0, 0, 256, 128, 256, blue)), blue, false);
+        check(TransitionProbe.mergedCost(List.of(start, second, afterGap)) == 12, "merge stops at air gap");
+        check(TransitionProbe.mergedCost(List.of(start, new TransitionProbe.Cell(1, 0, 0, painted))) == 12, "merge stops at paint");
+        var detailed = new Tiles(List.of(Box.of(0, 0, 0, 32, 16, 16, red), Box.of(32, 0, 0, 48, 16, 16, red),
+                Box.of(48, 0, 0, 80, 16, 16, red)), red, false);
+        check(TransitionProbe.simplify(detailed, 1).boxes().equals(List.of(Box.of(0, 0, 0, 80, 16, 16, red))), "tight bounds");
+        var format = com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET;
+        var put = LodQuadBuilder.class.getDeclaredMethod("putModelQuad", java.nio.ByteBuffer.class, BufferQuad.class);
+        put.setAccessible(true);
+        for (int d = 1; d <= 2; d++) {
+            int width = 1 << d, edge = 64 * width;
+            long section = DhSectionPos.encode((byte)(6 + d), -1, -1);
+            var pos = new BlockPos(-width, -63, -width);
+            var opposite = new BlockPos(-1, -62, -1);
+            var snapshots = java.util.Map.of(pos.asLong(), slab, opposite.asLong(), glass);
+            TransitionProbe.Mask mask;
+            try (var source = FullDataSourceV2.createEmpty(DhSectionPos.encode((byte)6, -1, -1))) {
+                for (int x = 64 - width; x < 64; x++) for (int z = 64 - width; z < 64; z++) {
+                    var col = source.getColumnAtRelPos(x, z);
+                    col.clear();
+                    col.add(FullDataPointUtil.encode(x == 63 && z == 63 ? lt.ordinal() : air.ordinal(), 1, 2, (byte)0, (byte)15));
+                    col.add(FullDataPointUtil.encode(x == 64 - width && z == 64 - width ? lt.ordinal() : air.ordinal(), 1, 1, (byte)0, (byte)15));
+                }
+                mask = new TransitionProbe.Mask(source, d, id -> palette[id]);
+                var neighbor = source.getColumnAtRelPos(63, 64 - width);
+                neighbor.set(0, FullDataPointUtil.setId(neighbor.getLong(0), other.ordinal()));
+                var mixed = new TransitionProbe.Mask(source, d, id -> palette[id]);
+                check(mixed.plan(lt, section, 63, 63, -64, 1, 3, 12, snapshots::get) == null, "no partial replacement around stone");
+                neighbor.clear();
+                var missing = new TransitionProbe.Mask(source, d, id -> palette[id]);
+                check(missing.plan(lt, section, 63, 63, -64, 1, 3, 12, snapshots::get) == null, "unknown is not air");
+            }
+            check(mask.plan(other, section, 63, 63, -64, 1, 3, 12, snapshots::get) == null, "non-LT winner retains DH box");
+            check(mask.plan(lt, section, 63, 63, -64, 1, 3, 11, snapshots::get) == null, "budget rejection before emission");
+            check(mask.plan(lt, section, 63, 63, -64, 1, 3, 12, p -> p == pos.asLong() ? slab : null) == null, "cold lookup retains whole run");
+            var plan = mask.plan(lt, section, 63, 63, -64, 1, 3, 12, snapshots::get);
+            check(plan != null && plan.cells().size() == 2 && plan.maxQuads() == 12, "safe run survives leaf close");
+            var constructor = LodQuadBuilder.class.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            var builder = constructor.newInstance();
+            field("doTransparency").setBoolean(builder, true);
+            field("vertexFormat").set(builder, format);
+            for (var cell : plan.cells()) {
+                int x = cell.x() - edge, z = cell.z() - edge;
+                var world = new BlockPos(x, cell.y() - 64, z);
+                check(cell.tiles().equals(snapshots.get(world.asLong())), "absolute lookup matches parent-local offset");
+                STORE.publish(world, cell.tiles());
+                DetailRenderer.drawRun(builder, level(), true, true, true, (short)cell.x(), (short)cell.y(), (short)cell.z(),
+                        (short)1, x, z, -1, (byte)1, (byte)15, (byte)0, 1, 1, (m, l, textures) -> {
+                            int[] colors = new int[6];
+                            Arrays.fill(colors, -1);
+                            return new DetailMaterials.Surface(null, (byte)1, new short[]{1,2,3,4,5,6}, colors, 0);
+                        }, null, null);
+                STORE.remove(world);
+            }
+            for (boolean transparent : new boolean[]{false, true}) {
+                var quads = (List<?>)field(transparent ? "transparentModelQuads" : "opaqueModelQuads").get(builder);
+                check(quads.size() == 6, "one cube per occupied child, no geometry at air");
+                int maxX = 0, maxZ = 0, maxY = 0;
+                for (var q : quads) {
+                    var buf = java.nio.ByteBuffer.allocate(4 * format.bytesPerVertex);
+                    put.invoke(builder, buf, q);
+                    for (int i = 0; i < 4; i++) {
+                        int offset = i * format.bytesPerVertex;
+                        check(buf.getInt(offset + 8) == Integer.rotateLeft(transparent ? BLUE : RED, 8), "transition paint");
+                        maxX = Math.max(maxX, buf.getShort(offset));
+                        maxZ = Math.max(maxZ, buf.getShort(offset + 4));
+                        maxY = Math.max(maxY, buf.getShort(offset + 2) * 256 + (buf.get(offset + 17) & 255));
+                    }
+                }
+                int expected = transparent ? edge : edge - width + 1;
+                check(maxX == expected && maxZ == expected && maxY == (transparent ? 768 : 384), "parent edge and fractional Y");
+            }
+        }
+        // A flat-color rectangle can span several whole blocks. DH must not clamp its
+        // coordinates to a single block, or the proposed cross-cell merge will crack.
+        var constructor = LodQuadBuilder.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        var builder = constructor.newInstance();
+        field("vertexFormat").set(builder, format);
+        float[] xs = {0, 0, 4, 4}, zs = {0, 2, 2, 0}, ys = {.5f, .5f, .5f, .5f};
+        var rect = new com.seibel.distanthorizons.core.dataObjects.render.textures.DhBlockModelQuad(xs, ys, zs,
+                new float[4], new float[4], BlockFaceTexture.createSolidColor(-1), null, false, null, true);
+        builder.addModelQuad(rect, (short)252, (short)3, (short)254, 0, 0, 0, RED, (short)0, (byte)1, (byte)15, (byte)0, false);
+        var buf = java.nio.ByteBuffer.allocate(4 * format.bytesPerVertex);
+        put.invoke(builder, buf, ((List<?>)field("opaqueModelQuads").get(builder)).getFirst());
+        for (int i = 0; i < 4; i++) {
+            int offset = i * format.bytesPerVertex;
+            check(buf.getShort(offset) == 252 + xs[i] && buf.getShort(offset + 4) == 254 + zs[i]
+                    && (buf.get(offset + 17) & 255) == 128, "merged rectangle spans multiple blocks");
+        }
+        System.out.println("Transition probe: D1/D2 child masks, mixed/cold fallback, CPU vertices, paint and boundaries passed");
+    }
+
     private static void diagnostics() throws Exception {
         var tag = tiles("minecraft:stone", new int[]{0,0,0,0,16,8,16});
         var exact = DetailSnapshot.readTiles(tag);
@@ -648,17 +893,68 @@ public final class DetailSmoke {
         event.update(level(), null, state, null, 0, 0, 0, POS.getX(), POS.getY(), POS.getZ());
         DetailMaterials.representativeColor(event);
         check(event.getColorAsInt() == 0xff2de1ff, "DH model-disabled column");
-        System.out.println("Detail diagnostics passed: exact, approximate, missing, DH cube");
+        ModConfigs.detailDebugPendingOnly = true;
+        check(ModConfigs.Session.debug() == ModConfigs.DebugMode.ALL, "config edit does not recolor live meshes");
+        ModConfigs.Session.beginClientWorld();
+        check(ModConfigs.Session.debug() == ModConfigs.DebugMode.PENDING, "pending-only takes priority on rejoin");
+        var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "pending-smoke-");
+        var file = dir.resolve("test.db");
+        var wait = new java.util.concurrent.CompletableFuture<Void>();
+        var scan = new java.util.concurrent.CountDownLatch(1);
+        STORE.open(file, (chunk, visitor) -> { scan.countDown(); return wait; });
+        var pending = draw(true, 3, false);
+        check(scan.await(5, TimeUnit.SECONDS), "waiting for saved data");
+        for (var q : pending) {
+            if (q.y == 3) check(q.color == 0xffc040ff && q.textureTileId == 0, "pending alone is magenta");
+            else check(q.color == -1 && q.textureTileId > 0, "exact and reduced preserve textures");
+        }
+        STORE.drain(k -> {});
+        wait.complete(null);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (STORE.reading(POS.asLong()) && System.nanoTime() < until) Thread.sleep(5);
+        var repairs = new java.util.HashSet<Long>();
+        synchronized (STORE) { STORE.drain(repairs::add); }
+        check(repairs.contains(DhSectionPos.encode((byte)6, -2, -1)), "empty completion clears pending mesh");
+        check(draw(true, 3, false).stream().noneMatch(q -> q.color == 0xffc040ff), "known absence is not pending");
+        STORE.close().get(10, TimeUnit.SECONDS);
+        Files.delete(file);
+        Files.delete(dir);
+        ModConfigs.detailDebugColors = ModConfigs.detailDebugPendingOnly = false;
+        ModConfigs.Session.beginClientWorld();
+        check(ModConfigs.Session.debug() == ModConfigs.DebugMode.OFF, "normal colors on rejoin");
+        var red = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{RED}, new int[]{0,0,0,0,16,8,16}));
+        STORE.publish(POS, red);
+        // The previous model read earned this chunk a second chance on the eviction clock.
+        for (int i = 1; i <= 82000 && STORE.contains(POS.asLong()); i++) STORE.publish(POS.east(i * 16), exact);
+        check(!STORE.contains(POS.asLong()), "evict model for preview rendering");
+        var preview = draw(true, 2, false);
+        check(preview.size() == 12 && preview.stream().allMatch(q -> q.textureTileId > 0 && q.color == (q.y == 1 ? RED : -1)),
+                "evicted stacked cells keep separate material and paint");
+        STORE.remove(POS);
+        check(STORE.preview(POS.asLong()) == null, "deletion clears stale preview");
+        System.out.println("Detail diagnostics passed: exact, approximate, missing, DH cube, rejoin, pending-only, painted preview");
     }
 
     public static void main(String[] args) throws Exception {
-        if (ModConfigs.Session.DEBUG_COLORS) {
+        if (ModConfigs.Session.debug() == ModConfigs.DebugMode.ALL) {
             diagnostics();
             return;
         }
+        var loopback = java.net.InetAddress.getByAddress("SaltyFish", new byte[]{127, 0, 0, 1});
+        var remote = new java.net.InetSocketAddress(loopback, 25563);
+        check(com.deepseasaltyfish.BeLodCompat.util.WorldPathUtil.serverKey(null, remote).equals("127.0.0.1_25563"),
+                "cached reverse name cannot split multiplayer cache");
+        check(com.deepseasaltyfish.BeLodCompat.util.WorldPathUtil.serverKey("127.0.0.1:25563", remote).equals("127.0.0.1_25563"),
+                "use configured address");
+        check(com.deepseasaltyfish.BeLodCompat.util.WorldPathUtil.serverKey("Play.Example.org", remote).equals("play.example.org_25565"),
+                "virtual host survives a different SRV endpoint");
         if (Boolean.getBoolean("belod.checkLiveFormat")) liveFormat();
         skylight();
         sharedCache();
+        previewIndex();
+        colorReads();
+        repairOrder();
+        transition();
         chunkStorage();
         scanBurst();
         savedChunk();
@@ -746,6 +1042,6 @@ public final class DetailSmoke {
         STORE.remove(POS.east());
         STORE.drain(k -> {});
         boxTextures();
-        System.out.println("Detail smoke passed: SQLite, transforms, DH hooks, coarse textures, markers, grids, winding, merged runs, ARGB, reduction, rails and refresh");
+        System.out.println("Detail smoke passed: SQLite, color/model promotion, preview index, FIFO repair, transforms, DH hooks, coarse textures, markers, grids, winding, merged runs, ARGB, reduction, rails and refresh");
     }
 }

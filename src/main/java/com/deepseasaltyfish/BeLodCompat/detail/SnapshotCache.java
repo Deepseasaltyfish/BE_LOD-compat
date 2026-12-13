@@ -1,21 +1,33 @@
 package com.deepseasaltyfish.BeLodCompat.detail;
 
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
+import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.Material;
+import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.PreviewValue;
+import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.Rail;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import it.unimi.dsi.fastutil.HashCommon;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiConsumer;
-import java.util.function.LongConsumer;
 
 /** Evict in the same units we read. Writers hold DetailStore's monitor; DH lookups never take it. */
 final class SnapshotCache {
     private static final int CHUNK_BYTES = 384, POSITION_BYTES = 40;
     private final long limit;
-    private final LongConsumer evicted;
+    @FunctionalInterface
+    interface Eviction {
+        /** Forget the chunk's disk-read marker; return true if its contents were complete. */
+        boolean onEvict(long chunk);
+    }
+    private final Eviction eviction;
+    private final Cache<Long, Preview> previews;
     private final ConcurrentHashMap<Long, Chunk> chunks = new ConcurrentHashMap<>();
     private final LinkedHashMap<Long, Chunk> clock = new LinkedHashMap<>();
     private final HashMap<DetailSnapshot, Shared> palette = new HashMap<>();
@@ -105,9 +117,81 @@ final class SnapshotCache {
         }
     }
 
-    SnapshotCache(long limit, LongConsumer evicted) {
+    // The 20-bit local coordinate and a 12-bit dictionary index normally fit in one int.
+    // Rail snapshots are already small immutable values; keep the parent and bed height,
+    // not only the bed name. Never keep any LT geometry in this tier.
+    record Preview(int[] cells, int[] wideIds, PreviewValue[] palette, boolean complete, int bytes) {
+        PreviewValue lookup(long pos) {
+            int key = (ChunkCodec.local(pos) << 12) ^ Integer.MIN_VALUE;
+            int i = Arrays.binarySearch(cells, key);
+            if (i < 0) i = ~i;
+            if (i >= cells.length || (cells[i] & ~4095) != key) return null;
+            return value(i);
+        }
+
+        int local(int i) { return (cells[i] ^ Integer.MIN_VALUE) >>> 12; }
+        PreviewValue value(int i) { return palette[wideIds == null ? cells[i] & 4095 : wideIds[i]]; }
+
+        Material get(long pos) { return lookup(pos) instanceof Material material ? material : null; }
+    }
+
+    static final class PreviewBuilder {
+        private final HashMap<PreviewValue, Integer> ids = new HashMap<>();
+        private long[] entries;
+        private int count;
+        boolean overflow;
+
+        PreviewBuilder(int size) { entries = new long[Math.max(8, size)]; }
+
+        void add(long pos, PreviewValue value) {
+            if (value == null) return;
+            if (count == ChunkCodec.MAX_CELLS) { overflow = true; return; }
+            if (count == entries.length) entries = Arrays.copyOf(entries, count * 2);
+            int id = ids.computeIfAbsent(value, ignored -> ids.size());
+            entries[count++] = ((long)ChunkCodec.local(pos) << 32) | id;
+        }
+
+        Preview build(boolean complete) {
+            Arrays.sort(entries, 0, count);
+            var cells = new int[count];
+            var wide = ids.size() > 4096 ? new int[count] : null;
+            for (int i = 0; i < count; i++) {
+                int id = (int)entries[i];
+                cells[i] = ((int)(entries[i] >>> 32) << 12) ^ Integer.MIN_VALUE;
+                if (wide == null) cells[i] |= id;
+                else wide[i] = id;
+            }
+            PreviewValue[] palette = new PreviewValue[ids.size()];
+            int bytes = 256 + (wide == null ? 4 : 8) * count;
+            for (var e : ids.entrySet()) {
+                PreviewValue value = e.getKey();
+                palette[e.getValue()] = value;
+                bytes += value instanceof Material m ? 96 + 2 * m.state().length() : 128 + 2 * ((Rail)value).bed().length();
+            }
+            return new Preview(cells, wide, palette, complete && !overflow, bytes);
+        }
+    }
+
+    SnapshotCache(long limit, Eviction eviction) {
         this.limit = limit;
-        this.evicted = evicted;
+        this.eviction = eviction;
+        previews = CacheBuilder.newBuilder().maximumWeight((long)ModConfigs.Session.PREVIEW_MIB << 20)
+                .weigher((Long key, Preview preview) -> preview.bytes()).build();
+    }
+
+    Preview preview(long pos) { return previews.getIfPresent(chunk(pos)); }
+
+    void forgetPreview(long pos) { previews.invalidate(chunk(pos)); }
+
+    void cachePreview(long key, Preview preview) { previews.put(key, preview); }
+
+    private void remember(long key, Chunk victim, boolean complete) {
+        if (ModConfigs.Session.PREVIEW_MIB == 0 || victim.size > ChunkCodec.MAX_CELLS) return;
+        Preview old = previews.getIfPresent(key);
+        if (old != null && old.complete()) return;
+        var builder = new PreviewBuilder(victim.size);
+        victim.forEach(cell -> builder.add(cell.pos, cell.value.data.previewValue()));
+        cachePreview(key, builder.build(complete));
     }
 
     static long chunk(long pos) {
@@ -147,8 +231,9 @@ final class SnapshotCache {
                 clock.put(first.getKey(), victim);
                 continue;
             }
+            // Publish the small fallback before removing the geometry from DH readers.
+            remember(first.getKey(), victim, eviction.onEvict(first.getKey()));
             chunks.remove(first.getKey());
-            evicted.accept(first.getKey());
             victim.forEach(cell -> release(cell.value));
             weight -= CHUNK_BYTES;
             evictions++;
@@ -188,8 +273,10 @@ final class SnapshotCache {
         chunks.values().forEach(chunk -> chunk.forEach(cell -> consumer.accept(cell.pos, cell.value.data)));
     }
 
+    boolean nearLimit() { return weight >= limit * 3 / 4; }
+
     String stats() {
         return "positions=" + positions + ", unique=" + palette.size() + ", MiB=" + (weight >> 20)
-                + ", evictedChunks=" + evictions + ", oversizedCells=" + oversizedCells;
+                + ", evictedChunks=" + evictions + ", oversizedCells=" + oversizedCells + ", previewChunks=" + previews.size();
     }
 }

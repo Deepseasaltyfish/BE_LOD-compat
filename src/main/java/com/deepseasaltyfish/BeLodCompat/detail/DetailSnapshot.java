@@ -11,7 +11,13 @@ import java.util.List;
 
 /** Immutable values only: no level, BE, mutable NBT, baked model or atlas ID crosses threads. */
 public sealed interface DetailSnapshot {
-    record Material(String state, int argb) {}
+    // Enough to color a DH cell without holding on to any LT geometry.
+    sealed interface PreviewValue permits Material, Rail {}
+    record Material(String state, int argb) implements PreviewValue {}
+
+    default PreviewValue previewValue() {
+        return this instanceof Tiles tiles ? tiles.representative() : (Rail)this;
+    }
 
     // DH vertices are in 1/256 units. Maxima are exclusive, packed minus one so 256 fits.
     record Box(long bounds, Material material, Tilt tilt) {
@@ -48,7 +54,7 @@ public sealed interface DetailSnapshot {
     }
 
     // The parent supplies only the material. Gag rails have their own independent heights.
-    record Rail(int bottom, int top, String bed, BlockPos parent) implements DetailSnapshot {
+    record Rail(int bottom, int top, String bed, BlockPos parent) implements DetailSnapshot, PreviewValue {
         // An empty UMC stack is a present, empty compound. Missing means the parent may arrive later.
         private static String bedId(CompoundTag owner, String key) {
             if (!owner.contains(key, Tag.TAG_COMPOUND)) return "";

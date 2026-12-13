@@ -60,6 +60,11 @@ public class CfgConfig {
         Path path = Paths.get("config", fileName);
         registeredConfigs.put(path, configClass);
         loadConfig(configClass, path);
+        try {
+            lastModifiedMap.put(path, Files.getLastModifiedTime(path).toMillis());
+        } catch (IOException e) {
+            LOGGER.warn("Cannot stat config {}", path);
+        }
         if (!watcherStarted) {
             startWatcher();
             watcherStarted = true;
@@ -217,21 +222,24 @@ public class CfgConfig {
      * Starts the file watcher that periodically checks for modifications.
      */
     private static void startWatcher() {
-        watcherService.scheduleWithFixedDelay(() -> {
-            for (Map.Entry<Path, Class<?>> entry : registeredConfigs.entrySet()) {
-                Path path = entry.getKey();
-                try {
-                    if (!Files.exists(path)) continue;
-                    long lastModified = Files.getLastModifiedTime(path).toMillis();
-                    Long old = lastModifiedMap.put(path, lastModified);
-                    if (old != null && lastModified != old) {
-                        loadConfig(entry.getValue(), path);
-                        LOGGER.info("Config reloaded: {}", path);
-                    }
-                } catch (Exception e) {
-                    LOGGER.error("Error watching config file " + path, e);
-                }
+        watcherService.scheduleWithFixedDelay(CfgConfig::refresh, 1, 1, TimeUnit.SECONDS);
+    }
+
+    // Joining immediately after saving the config must not race the one-second poll.
+    static synchronized void refresh() {
+        for (var entry : registeredConfigs.entrySet()) {
+            Path path = entry.getKey();
+            try {
+                if (!Files.exists(path)) continue;
+                long modified = Files.getLastModifiedTime(path).toMillis();
+                Long old = lastModifiedMap.get(path);
+                if (old != null && modified == old) continue;
+                loadConfig(entry.getValue(), path);
+                lastModifiedMap.put(path, modified);
+                if (old != null) LOGGER.info("Config reloaded: {}", path);
+            } catch (Exception e) {
+                LOGGER.error("Error watching config file " + path, e);
             }
-        }, 1, 1, TimeUnit.SECONDS);
+        }
     }
 }

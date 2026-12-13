@@ -96,7 +96,7 @@ public final class DetailMaterials {
         int detail = param.getDataSource() instanceof FullDataSourceV2 source ? source.getDataDetailLevel() : 0;
 
         // Models replace this color per cell; a column kept as a DH cube stays blue.
-        if (lt && ModConfigs.Session.DEBUG_COLORS) {
+        if (lt && ModConfigs.Session.debug() == ModConfigs.DebugMode.ALL) {
             param.setColor(255, 45, detail == 0 ? 225 : 100, 255);
             return;
         }

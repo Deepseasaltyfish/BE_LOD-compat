@@ -7,10 +7,29 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.fml.loading.FMLPaths;
 
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
+import java.util.Locale;
 
 public class WorldPathUtil {
     private static String cachedServerIp = null;
+
+    // getHostString() on a resolved socket may use a previously cached reverse-DNS name.
+    // Keep the endpoint typed in the server list (including virtual hosts and SRV aliases).
+    @OnlyIn(Dist.CLIENT)
+    public static String serverKey(String entered, InetSocketAddress remote) {
+        String host = remote.getAddress() == null ? remote.getHostString() : remote.getAddress().getHostAddress();
+        int port = remote.getPort();
+        if (entered != null && !entered.isBlank()) {
+            var address = net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(entered.trim());
+            String configured = address.getHost();
+            if (!configured.isBlank() && !configured.equals("server.invalid")) {
+                host = configured;
+                port = address.getPort();
+            }
+        }
+        return host.toLowerCase(Locale.ROOT).replace(':', '_').replace('/', '_').replace('\\', '_') + "_" + port;
+    }
 
     public static void setCachedServerIp(String ip) {
         cachedServerIp = ip;

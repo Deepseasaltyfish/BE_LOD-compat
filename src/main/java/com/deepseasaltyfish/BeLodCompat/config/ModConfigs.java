@@ -18,6 +18,9 @@ public class ModConfigs {
     @CfgConfig.Comment("Maximum in-memory LT/IR snapshot weight per dimension in MiB (16-512, restart)")
     public static int detailCacheMiB = 256;
 
+    @CfgConfig.Comment("Extra per-dimension LT material and IR bed previews in MiB (0-128, 0 disables, restart)")
+    public static int detailPreviewMiB = 32;
+
     @CfgConfig.Comment("Persist detailed snapshots separately from the legacy database (restart)")
     public static boolean detailPersistence = true;
 
@@ -27,18 +30,37 @@ public class ModConfigs {
     @CfgConfig.Comment("Recover missing skylight through LT gaps in DH model columns (restart)")
     public static boolean detailSkylight = true;
 
-    @CfgConfig.Comment("Diagnostic LT colors: green=exact, amber=approximate, red=missing, purple=queued for disk, cyan=DH 1x1 cube, blue=DH coarse (restart)")
-    public static boolean detailDebugColors = false;
+    @CfgConfig.Comment("Diagnostic LT colors: green=exact, amber=approximate, red=missing, magenta=pending, cyan=DH 1x1 cube, blue=DH coarse (rejoin world)")
+    public static volatile boolean detailDebugColors = false;
+
+    @CfgConfig.Comment("Highlight only pending LT model reads in magenta. Overrides detailDebugColors (rejoin world)")
+    public static volatile boolean detailDebugPendingOnly = false;
+
+    public enum DebugMode { OFF, PENDING, ALL }
 
     // Do not hot-switch representations while DH has cached block wrappers.
     public static final class Session {
         public static final boolean DETAILS = experimentalDetailModels;
         public static final int MAX_BOXES = Math.clamp(detailMaxBoxes, 8, 128);
         public static final int CACHE_MIB = Math.clamp(detailCacheMiB, 16, 512);
+        public static final int PREVIEW_MIB = Math.clamp(detailPreviewMiB, 0, 128);
         public static final boolean PERSIST = detailPersistence;
         public static final boolean TRANSFORMS = detailTransforms;
         public static final boolean SKYLIGHT = detailSkylight;
-        public static final boolean DEBUG_COLORS = detailDebugColors;
+        private static volatile DebugMode debug = configuredDebug();
+
+        private static DebugMode configuredDebug() {
+            return detailDebugPendingOnly ? DebugMode.PENDING : detailDebugColors ? DebugMode.ALL : DebugMode.OFF;
+        }
+
+        public static DebugMode debug() { return debug; }
+
+        // Never mix diagnostics from different modes in the meshes of a live connection.
+        public static void beginClientWorld() {
+            CfgConfig.refresh();
+            debug = configuredDebug();
+            LOGGER.info("DH LT diagnostic colors: {}", debug);
+        }
     }
 
     @CfgConfig.Comment("If true, replace all Immersive Railroading rails with the block specified in 'overrideBlockId'")

@@ -73,7 +73,7 @@ public class ChunkEventHandler {
         WorldPathUtil.setCachedServerIp(null);
         pendingLevel = null;
         pendingDimName = null;
-        remoteLoggedIn = remoteIdentified = false;
+        clientWorldOpen = remoteLoggedIn = remoteIdentified = false;
         if (ModConfigs.Session.DETAILS) {
             if (Minecraft.getInstance().getSingleplayerServer() == null) DetailStore.clear();
             return;
@@ -127,7 +127,7 @@ public class ChunkEventHandler {
         }
     }
 
-    private static boolean remoteLoggedIn, remoteIdentified;
+    private static boolean clientWorldOpen, remoteLoggedIn, remoteIdentified;
 
     private static void openDetails(Level level) {
         if (!ModConfigs.Session.PERSIST) return;
@@ -151,6 +151,10 @@ public class ChunkEventHandler {
         Level level = (Level) event.getLevel();
         if (!level.isClientSide() && level.getServer() == null) return;
         if (ModConfigs.Session.DETAILS) {
+            if (level.isClientSide() && !clientWorldOpen) {
+                ModConfigs.Session.beginClientWorld();
+                clientWorldOpen = true;
+            }
             if (!level.isClientSide()) openDetails(level);
             else if (Minecraft.getInstance().getSingleplayerServer() == null) {
                 if (remoteIdentified) openDetails(level);
@@ -178,12 +182,9 @@ public class ChunkEventHandler {
     public static void onClientLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
         String sanitizedIp;
         java.net.SocketAddress remoteAddr = event.getConnection().getRemoteAddress();
-        if (remoteAddr instanceof java.net.InetSocketAddress) {
-            java.net.InetSocketAddress addr = (java.net.InetSocketAddress) remoteAddr;
-            String host = addr.getHostString();
-            int port = addr.getPort();
-            String ip = host + "_" + port;
-            sanitizedIp = ip.replace(':', '_').replace('/', '_').replace('\\', '_');
+        if (remoteAddr instanceof java.net.InetSocketAddress addr) {
+            var server = Minecraft.getInstance().getCurrentServer();
+            sanitizedIp = WorldPathUtil.serverKey(server == null ? null : server.ip, addr);
         } else {
             sanitizedIp = "singleplayer_local";//will not be used truly
         }
