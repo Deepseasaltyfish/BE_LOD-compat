@@ -118,6 +118,35 @@ public final class DetailSmoke {
         return (List<BufferQuad>)field(transparent ? "transparentModelQuads" : "opaqueModelQuads").get(builder);
     }
 
+    private static void textureAlpha() throws Exception {
+        var cutout = BlockFaceTexture.createTexture(2, 2, new int[]{0, RED, 0x000000ff, RED});
+        var glass = BlockFaceTexture.createTexture(2, 2, new int[]{0, 0x60ffffff, 0xa0ffffff, 0x80ffffff});
+        int glassColor = DetailMaterials.modelBaseColor(glass);
+        check(DetailMaterials.modelBaseColor(cutout) == RED && glassColor == 0x80ffffff, "visible texels only");
+        check(DetailMaterials.modelBaseColor(BlockFaceTexture.createSolidColor(0)) == DetailMaterials.MISSING
+                && DetailMaterials.modelBaseColor(BlockFaceTexture.createErrorGridTexture()) == DetailMaterials.MISSING,
+                "empty and missing sprites preserve fallback");
+        var clear = new Material("minecraft:white_stained_glass", -1);
+        var painted = new Material(clear.state(), BLUE);
+        var solid = new Material("minecraft:stone", -1);
+        STORE.publish(POS, new Tiles(List.of(Box.of(0,0,0,64,256,256,clear), Box.of(64,0,0,128,256,256,painted),
+                Box.of(128,0,0,256,256,256,solid)), solid, false));
+        DetailRenderer.Surfaces atlas = (m, l, textures) -> {
+            int[] base = new int[6];
+            Arrays.fill(base, m.state().equals(clear.state()) ? glassColor : RED);
+            return new DetailMaterials.Surface(null, (byte)1, new short[]{1,2,3,4,5,6}, base, 0);
+        };
+        var opaque = draw(true, 1, false, atlas);
+        var alpha = draw(true, 1, true, atlas);
+        check(opaque.size() == 6 && opaque.stream().allMatch(q -> q.color == RED), "solid next to glass stays opaque");
+        check(alpha.size() == 12 && alpha.stream().filter(q -> q.color == glassColor).count() == 6
+                && alpha.stream().filter(q -> q.color == 0x400000ff).count() == 6,
+                "same sprite with different paints multiplies alpha once, without extra geometry");
+        STORE.remove(POS);
+        STORE.drain(k -> {});
+        System.out.println("LT texture alpha: cutout, mixed opaque/glass, glass paint and DH buffers passed");
+    }
+
     private static void foliage() throws Exception {
         var section = com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection.class;
         check(section.getDeclaredMethod("getAndBuildRenderData").getReturnType() == LodQuadBuilder.class
@@ -1011,6 +1040,7 @@ public final class DetailSmoke {
                 "virtual host survives a different SRV endpoint");
         if (Boolean.getBoolean("belod.checkLiveFormat")) liveFormat();
         foliage();
+        textureAlpha();
         skylight();
         sharedCache();
         previewIndex();

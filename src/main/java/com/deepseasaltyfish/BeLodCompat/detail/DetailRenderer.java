@@ -110,7 +110,7 @@ public final class DetailRenderer {
                 int fallback = highlight ? 0xffc040ff : diagnose ? 0xffff3020 : color;
                 for (BoxFace face : BoxFace.ALL) {
                     int index = face.direction.faceIndex;
-                    int argb = preview == null ? fallback : materialColor(surface, index, preview, preview,
+                    int argb = preview == null ? fallback : materialColor(surface, index, true, preview, preview,
                             height, color, foliage, saturation, brightness);
                     short tile = preview == null ? 0 : surface.tileIds()[index];
                     builder.addModelQuad(CUBE[face.ordinal()], x, localY, z, 0, 0, 0,
@@ -140,7 +140,7 @@ public final class DetailRenderer {
                     if (diagnose) {
                         argb = ((Tiles)data).approximate() ? 0xffffae00 : 0xff25ef78;
                     } else if (normalColors) {
-                        argb = materialColor(surface, index, material, representative, height, color, foliage, saturation, brightness);
+                        argb = materialColor(surface, index, lt, material, representative, height, color, foliage, saturation, brightness);
                     }
                     short tile = diagnose ? 0 : surface.tileIds()[index];
                     boolean tilted = visible.tilt() != null;
@@ -158,14 +158,15 @@ public final class DetailRenderer {
         }
     }
 
-    private static int materialColor(DetailMaterials.Surface surface, int index, Material material, Material representative,
+    private static int materialColor(DetailMaterials.Surface surface, int index, boolean lt, Material material, Material representative,
                                      int height, int color, int foliage, float saturation, float brightness) {
         // Leaf faces use their own texture and unshaded tint, not the holder's final
         // (possibly unrelated, already shaded or missing) representative color.
         if (surface.leaf() == DetailMaterials.LeafTint.NONE && height == 1 && color != DetailMaterials.MISSING
                 && material.argb() == -1 && material.equals(representative)
-                && (surface.tintMask() & (1 << index)) != 0) return color;
+                && (surface.tintMask() & (1 << index)) != 0 && (!lt || (surface.base()[index] >>> 24) == 255)) return color;
         int argb = surface.color(index, material.argb(), foliage);
+        if (!lt) argb = (argb & 0x00ffffff) | (material.argb() & 0xff000000);
         if (saturation == 1 && brightness == 1) return argb;
         float[] hsv = ColorUtil.argbToAhsv(argb);
         return ColorUtil.ahsvToArgb(hsv[0], hsv[1], hsv[2] * saturation, hsv[3] * brightness);

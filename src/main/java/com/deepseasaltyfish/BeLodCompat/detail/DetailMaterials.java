@@ -85,7 +85,15 @@ public final class DetailMaterials {
 
         int color(int index, int paint, int foliage) {
             LeafTint tint = (tintMask & (1 << index)) == 0 ? LeafTint.NONE : leaf;
-            return tint.color(base[index], foliage, paint);
+            int texel = base[index];
+            // No paint: the face already has its final alpha. Only painted
+            // translucent sprites need an extra multiply (never the DH holder).
+            if (paint == -1) return tint.color(texel, foliage, paint);
+            int argb = BlockDataUtil.multiplyArgb(texel, paint);
+            int alpha = texel >>> 24;
+            if (alpha == 255) return argb;
+            int combined = Math.max(1, (alpha * (paint >>> 24) + 127) / 255);
+            return (argb & 0x00ffffff) | combined << 24;
         }
     }
 
@@ -109,12 +117,33 @@ public final class DetailMaterials {
                 tiles[face.faceIndex] = 0;
                 if (face != EDhDirection.UP) texture = TEXTURES.getFaceTexture(wrapper, EDhDirection.UP);
             }
-            colors[face.faceIndex] = baseColor(texture);
+            colors[face.faceIndex] = ModConfigs.Session.TEXTURE_ALPHA && leaf == LeafTint.NONE
+                    ? modelBaseColor(texture) : baseColor(texture);
             if (canTint && TEXTURES.isFaceTinted(wrapper, face)) tintMask |= 1 << face.faceIndex;
         }
         Surface surface = new Surface(wrapper, wrapper.getMaterialId(), tiles, colors, tintMask, leaf);
         if (set != null) SURFACES.put(set, surface);
         return surface;
+    }
+
+    // DH's average discards alpha. Its model shader cuts out zero-alpha texels,
+    // but only vertex alpha controls blending. Average the remaining texels in
+    // the same pass as RGB, once per resolved face, never per box or frame.
+    static int modelBaseColor(BlockFaceTexture texture) {
+        if (missingSprite(texture)) return MISSING;
+        long alpha = 0, red = 0, green = 0, blue = 0;
+        int count = 0;
+        for (int pixel : texture.argbPixels) {
+            int a = pixel >>> 24;
+            if (a == 0) continue;
+            alpha += a;
+            red += pixel >>> 16 & 255;
+            green += pixel >>> 8 & 255;
+            blue += pixel & 255;
+            count++;
+        }
+        if (count == 0) return MISSING;
+        return (int)(alpha / count) << 24 | (int)(red / count) << 16 | (int)(green / count) << 8 | (int)(blue / count);
     }
 
     private static int baseColor(BlockFaceTexture texture) {

@@ -27,6 +27,9 @@ public class ModConfigs {
     @CfgConfig.Comment("Render supported LittleTransformableBox slopes and corner deformations (restart)")
     public static boolean detailTransforms = true;
 
+    @CfgConfig.Comment("Use texture translucency for LT model faces (DH COMPLETE transparency, restart). LT paint alpha is independent.")
+    public static boolean detailTextureAlpha = true;
+
     @CfgConfig.Comment("Recover missing skylight through LT gaps in DH model columns (restart)")
     public static boolean detailSkylight = true;
 
@@ -46,6 +49,7 @@ public class ModConfigs {
         public static final int PREVIEW_MIB = Math.clamp(detailPreviewMiB, 0, 128);
         public static final boolean PERSIST = detailPersistence;
         public static final boolean TRANSFORMS = detailTransforms;
+        public static final boolean TEXTURE_ALPHA = detailTextureAlpha;
         public static final boolean SKYLIGHT = detailSkylight;
         private static volatile DebugMode debug = configuredDebug();
 
