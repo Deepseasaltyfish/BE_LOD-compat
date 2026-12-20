@@ -15,6 +15,9 @@ public class ModConfigs {
     @CfgConfig.Comment("Start the DH rail layer at this percent of vanilla view distance (0-90). Lower = earlier overlap during vanilla fade.")
     public static volatile int distantRailStartPercent = 50;
 
+    @CfgConfig.Comment("Also draw graph rails on the vanilla side of the DH fade, from distantRailStartPercent to vanilla view distance")
+    public static volatile boolean distantRailVanillaBridge = true;
+
     @CfgConfig.Comment("Log distant rail submissions every five seconds")
     public static volatile boolean distantRailDebug = false;
 

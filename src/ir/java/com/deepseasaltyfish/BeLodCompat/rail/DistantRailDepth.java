@@ -2,6 +2,7 @@ package com.deepseasaltyfish.BeLodCompat.rail;
 
 import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
@@ -30,6 +31,7 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
     private boolean disabled;
     private boolean logged;
     private boolean rendered;
+    private final RailBridge bridge = new RailBridge();
     private final DistantRailRender renderer = new DistantRailRender();
     private final DistantStockRender stock = new DistantStockRender();
     private boolean stockDisabled;
@@ -41,11 +43,13 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
         ModCore.info("[IR-Distant] DH before-apply API registered=%s %s", result.success, result.message);
         if (result.success) {
             NeoForge.EVENT_BUS.addListener(instance::beginFrame);
+            NeoForge.EVENT_BUS.addListener(instance.bridge::afterTerrain);
         }
     }
 
     private void beginFrame(RenderFrameEvent.Pre event) {
         rendered = false;
+        bridge.beginFrame();
         boolean inactive = disabled || Minecraft.getInstance().level == null || ModCore.isInReload();
         if (inactive || !ModConfigs.distantRailModels) renderer.clear();
         if (inactive || !ModConfigs.distantStockModels || stockDisabled) stock.clear();
@@ -108,6 +112,7 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
             state.translate(-camera.x, -camera.y, -camera.z);
             render(state, camera, color.payload, depth.payload, reverse, zero, glZero, p.partialTicks);
         } catch (RuntimeException | LinkageError error) {
+            bridge.beginFrame();
             disabled = true;
             ModCore.info("[IR-Distant] DH pass disabled: %s", error.toString());
         }
@@ -127,19 +132,9 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
     private void render(RenderState state, cam72cam.mod.math.Vec3d camera, int color, int depth,
                         boolean reverse, boolean zero, boolean glZero, float partial) {
         int oldFbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
-        int oldVao = glGetInteger(GL_VERTEX_ARRAY_BINDING), oldBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
-        int oldProgram = glGetInteger(GL_CURRENT_PROGRAM), unit = glGetInteger(GL_ACTIVE_TEXTURE);
-        int oldDepth = glGetInteger(GL_DEPTH_FUNC);
-        boolean mask = glGetBoolean(GL_DEPTH_WRITEMASK), test = glIsEnabled(GL_DEPTH_TEST);
-        boolean blend = glIsEnabled(GL_BLEND), cull = glIsEnabled(GL_CULL_FACE);
         int[] viewport = new int[4];
         glGetIntegerv(GL_VIEWPORT, viewport);
-        int[] bindings = new int[8];
-        for (int i = 0; i < bindings.length; i++) {
-            glActiveTexture(GL_TEXTURE0 + i);
-            bindings[i] = glGetInteger(GL_TEXTURE_BINDING_2D);
-        }
-        glActiveTexture(unit);
+        var saved = new DrawState();
         try {
             if (framebuffer == 0) framebuffer = glGenFramebuffers();
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
@@ -161,7 +156,7 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
                         width, height, reverse, zero, glZero, m.m22, m.m23);
             }
             rendered = true;
-            if (drawTracks) renderer.draw(state, camera, reverse);
+            if (drawTracks) renderer.draw(state, camera, reverse, bridge);
             if (drawStock) {
                 try {
                     stock.draw(state, camera, reverse, partial);
@@ -176,6 +171,32 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFbo);
             glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            saved.close();
+        }
+    }
+
+    /** UMC's VBO binding changes GL state even when drawing into the vanilla target. */
+    static final class DrawState implements AutoCloseable {
+        private final int oldVao = glGetInteger(GL_VERTEX_ARRAY_BINDING), oldBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+        private final int oldProgram = glGetInteger(GL_CURRENT_PROGRAM), unit = glGetInteger(GL_ACTIVE_TEXTURE);
+        private final int oldDepth = glGetInteger(GL_DEPTH_FUNC);
+        private final boolean mask = glGetBoolean(GL_DEPTH_WRITEMASK), test = glIsEnabled(GL_DEPTH_TEST);
+        private final boolean blend = glIsEnabled(GL_BLEND), cull = glIsEnabled(GL_CULL_FACE);
+        private final int[] bindings = new int[8];
+        private final int[] shaderTextures = new int[8];
+        private final ShaderInstance shader = RenderSystem.getShader();
+
+        DrawState() {
+            for (int i = 0; i < bindings.length; i++) {
+                shaderTextures[i] = RenderSystem.getShaderTexture(i);
+                glActiveTexture(GL_TEXTURE0 + i);
+                bindings[i] = glGetInteger(GL_TEXTURE_BINDING_2D);
+            }
+            glActiveTexture(unit);
+        }
+
+        @Override public void close() {
+            RenderSystem.setShader(() -> shader);
             RenderSystem.depthMask(mask);
             RenderSystem.depthFunc(oldDepth);
             if (test) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
@@ -185,6 +206,7 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
             glBindVertexArray(oldVao);
             glBindBuffer(GL_ARRAY_BUFFER, oldBuffer);
             for (int i = 0; i < bindings.length; i++) {
+                RenderSystem.setShaderTexture(i, shaderTextures[i]);
                 RenderSystem.activeTexture(GL_TEXTURE0 + i);
                 RenderSystem.bindTexture(bindings[i]);
                 glActiveTexture(GL_TEXTURE0 + i);

@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** DH side of the handover. Vanilla IR remains untouched; DH fades its pixels into this layer. */
+/** One graph traversal and one VBO cache for both sides of the vanilla/DH handover. */
 final class DistantRailRender {
     private final WeakHashMap<TrackSingleGeometrySegment, Segment> cache = new WeakHashMap<>();
     private final Map<String, Model> models = new HashMap<>();
@@ -57,14 +57,15 @@ final class DistantRailRender {
         return data != null && !data.getRegions().isEmpty();
     }
 
-    void draw(RenderState state, Vec3d camera, boolean reverse) {
+    void draw(RenderState state, Vec3d camera, boolean reverse, RailBridge bridge) {
         var projection = state.projection().copy().transpose().convertToMoj();
         var view = state.model_view().copy().transpose().convertToMoj();
         var frustum = new FrustumIntersection(projection.mul(view));
         World world = MinecraftClient.getPlayer().getWorld();
         double range = ConfigGraphics.TrackRenderDistance;
-        double start = Math.min(range, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0)
-                * Math.clamp(ModConfigs.distantRailStartPercent, 0, 90) / 100.0;
+        double overlap = Math.min(range, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0);
+        double start = overlap * Math.clamp(ModConfigs.distantRailStartPercent, 0, 90) / 100.0;
+        boolean replay = bridge.prepare(start, overlap);
         int budget = 2, drawn = 0, pending = 0, failed = 0, culled = 0, near = 0;
         long now = System.nanoTime();
         for (var region : data.getRegions().values()) {
@@ -74,7 +75,8 @@ final class DistantRailRender {
                     for (var single : branch.values()) {
                         if (single.pointsCache == null || single.pointsCache.isEmpty()) continue;
                         var segment = cache.computeIfAbsent(single, Segment::new);
-                        if (!segment.visible(camera, range * range, frustum)) {
+                        double distanceSq = segment.distanceSq(camera);
+                        if (distanceSq > range * range || !segment.visible(frustum)) {
                             culled++;
                             continue;
                         }
@@ -110,8 +112,10 @@ final class DistantRailRender {
                             model.used = now;
                             var local = state.clone().translate(segment.origin).stage(RenderContext.Stage.BLOCK)
                                     .depth_test(true).depth_mask(true).lightmap(0, 1);
-                            if (model.draw(local, reverse)) drawn++;
-                            else pending++;
+                            if (model.draw(local, reverse)) {
+                                drawn++;
+                                if (replay && distanceSq <= overlap * overlap) bridge.add(model.vbo, segment.origin);
+                            } else pending++;
                         } catch (RuntimeException ex) {
                             segment.failed = true;
                             failed++;
@@ -178,11 +182,15 @@ final class DistantRailRender {
             return dx * dx + dy * dy + dz * dz < startSq;
         }
 
-        boolean visible(Vec3d camera, double rangeSq, FrustumIntersection frustum) {
+        double distanceSq(Vec3d camera) {
             double dx = Math.max(0, Math.max(x0 - camera.x, camera.x - x1));
             double dy = Math.max(0, Math.max(y0 - camera.y, camera.y - y1));
             double dz = Math.max(0, Math.max(z0 - camera.z, camera.z - z1));
-            return dx * dx + dy * dy + dz * dz <= rangeSq && frustum.testAab(
+            return dx * dx + dy * dy + dz * dz;
+        }
+
+        boolean visible(FrustumIntersection frustum) {
+            return frustum.testAab(
                     (float)x0, (float)y0, (float)z0, (float)x1, (float)y1, (float)z1);
         }
 

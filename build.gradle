@@ -109,6 +109,7 @@ if (buildRails) {
         throw new GradleException('Put vehicle-view and graph-enabled IR and its matching UMC/TrackAPI jars in libs for -PrailCompat=true')
     }
     sourceSets.main.java.srcDir('src/ir/java')
+    sourceSets.main.resources.srcDir('src/ir/resources')
     sourceSets.test.java.srcDir('src/irTest/java')
     tasks.register('stockSmoke', JavaExec) {
         dependsOn testClasses

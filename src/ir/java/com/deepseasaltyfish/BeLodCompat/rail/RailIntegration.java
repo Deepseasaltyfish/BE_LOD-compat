@@ -1,17 +1,38 @@
 package com.deepseasaltyfish.BeLodCompat.rail;
 
 import com.deepseasaltyfish.BeLodCompat.BeLodCompat;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.event.RegisterShadersEvent;
+
+import java.io.IOException;
 
 /** This entry point must load without IR, including on LT-only installations. */
 @EventBusSubscriber(modid = BeLodCompat.MODID, value = Dist.CLIENT)
 public final class RailIntegration {
     private RailIntegration() {}
+
+    static ShaderInstance bridgeShader;
+
+    @SubscribeEvent
+    public static void shaders(RegisterShadersEvent event) {
+        if (!ModList.get().isLoaded("immersiverailroading") || !ModList.get().isLoaded("universalmodcore")) return;
+        bridgeShader = null;
+        try {
+            var id = ResourceLocation.fromNamespaceAndPath(BeLodCompat.MODID, "rail_bridge");
+            event.registerShader(new ShaderInstance(event.getResourceProvider(), id, DefaultVertexFormat.NEW_ENTITY),
+                    shader -> bridgeShader = shader);
+        } catch (IOException | RuntimeException error) {
+            LogUtils.getLogger().warn("[IR-Distant] Vanilla rail bridge shader unavailable", error);
+        }
+    }
 
     @SubscribeEvent
     public static void setup(FMLClientSetupEvent event) {
