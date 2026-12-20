@@ -15,8 +15,6 @@
     "client.MixinDetailSkylight",
     "client.MixinColumnRenderBufferBuilder",
     "client.MixinBETiles",
-    "client.MixinIrisIncludeGraph",
-    "client.MixinIrisModelInputs",
     "client.MixinClientLevel",
     "client.MixinClientPacketListener"
   ],

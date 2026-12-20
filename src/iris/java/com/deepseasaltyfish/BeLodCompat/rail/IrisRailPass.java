@@ -26,7 +26,7 @@ final class IrisRailPass extends DhApiBeforeRenderCleanupEvent implements Distan
     private int terrain, depth, draws;
     private boolean checked, compatible, disabled;
     private long nextLog;
-    private String status, lastStatus, lastPack;
+    private String status, lastStatus;
     private IrisTerrainTarget target;
     private ExtendedShader entity;
 
@@ -81,23 +81,16 @@ final class IrisRailPass extends DhApiBeforeRenderCleanupEvent implements Distan
                     status = "no Iris entity projection";
                 }
             } finally {
-                try {
-                    if (target != null) target.finish();
-                } finally {
-                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldDraw);
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, oldRead);
-                    entity = null;
-                }
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldDraw);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, oldRead);
+                entity = null;
             }
             boolean debug = ModConfigs.distantRailDebug || ModConfigs.distantStockDebug;
-            String pack = Iris.getCurrentPackName();
-            if (!java.util.Objects.equals(pack, lastPack) || nextLog == 0
-                    || ((debug || !status.equals(lastStatus)) && System.nanoTime() >= nextLog)) {
-                lastPack = pack;
+            if (nextLog == 0 || ((debug || !status.equals(lastStatus)) && System.nanoTime() >= nextLog)) {
                 lastStatus = status;
                 nextLog = System.nanoTime() + 5_000_000_000L;
                 ModCore.info("[IR-Distant] Iris pack=%s status=%s submissions=%d target=%d depth=%d near=%.2f far=%.2f",
-                        pack, status, draws, terrain, depth, p.nearClipPlane, p.farClipPlane);
+                        Iris.getCurrentPackName(), status, draws, terrain, depth, p.nearClipPlane, p.farClipPlane);
             }
         } catch (RuntimeException | LinkageError error) {
             disabled = true;
@@ -116,9 +109,9 @@ final class IrisRailPass extends DhApiBeforeRenderCleanupEvent implements Distan
             checked = true;
             if (target == null) target = new IrisTerrainTarget();
             compatible = target.select(terrain, depth);
-            status = !compatible ? "incompatible entity/DH targets" : target.remapped() ? "ready-remapped" : "ready";
+            status = compatible ? "ready" : "incompatible entity/DH targets";
         } else if (compatible) {
-            target.bind();
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, terrain);
         }
         if (!compatible) return false;
         RenderSystem.enableDepthTest();

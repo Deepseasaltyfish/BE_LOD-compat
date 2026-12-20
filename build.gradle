@@ -208,13 +208,6 @@ idea {
     }
 }
 
-// Optionally check installed shader packs with: shaderPatchSmoke --args="runs/client/shaderpacks"
-tasks.register('shaderPatchSmoke', JavaExec) {
-    dependsOn testClasses
-    classpath = sourceSets.test.output + sourceSets.main.output
-    mainClass = 'com.deepseasaltyfish.BeLodCompat.shader.ShaderPatchSmoke'
-}
-
 // Exercise the real DH CPU model builder without launching Minecraft or resolving optional client mods.
 tasks.register('detailSmoke', JavaExec) {
     dependsOn testClasses
