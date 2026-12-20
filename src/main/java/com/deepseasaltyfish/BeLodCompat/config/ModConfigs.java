@@ -9,6 +9,24 @@ public class ModConfigs {
     @CfgConfig.Comment("Enable debug logging")
     public static volatile boolean debugLogging = false;
 
+    @CfgConfig.Comment("Draw ordinary IR track graph models in DH (client, no shader pack, graph-enabled IR required)")
+    public static volatile boolean distantRailModels = true;
+
+    @CfgConfig.Comment("Start the DH rail layer at this percent of vanilla view distance (0-90). Lower = earlier overlap during vanilla fade.")
+    public static volatile int distantRailStartPercent = 50;
+
+    @CfgConfig.Comment("Log distant rail submissions every five seconds")
+    public static volatile boolean distantRailDebug = false;
+
+    @CfgConfig.Comment("Draw IR rolling stock in DH. Remote poses and liveries require vehicle-view IR on the server.")
+    public static volatile boolean distantStockModels = true;
+
+    @CfgConfig.Comment("Maximum DH rolling stock range in blocks (64-4096). Does not load chunks or extend entity tracking.")
+    public static volatile int distantStockDistance = 256;
+
+    @CfgConfig.Comment("Log DH rolling stock sources and model submissions every five seconds")
+    public static volatile boolean distantStockDebug = false;
+
     @CfgConfig.Comment("Experimental DH 3.4.1 LT boxes / IR beds (restart required; use a test world)")
     public static boolean experimentalDetailModels = false;
 

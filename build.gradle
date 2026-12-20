@@ -91,8 +91,36 @@ configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
 
+// IR's offline graph is available in local 1.21.1 builds, not the published API.
+// Keep the base project buildable without those jars; -PrailCompat=true requires them.
+def railJars = fileTree(dir: 'libs', includes: [
+        'ImmersiveRailroading-1.21.1-neoforge-*.jar',
+        'UniversalModCore-1.21.1-neoforge-*.jar', 'TrackAPI-1.21.1-neoforge-*.jar'],
+        excludes: ['*-sources.jar', '*-javadoc.jar', '*-distant-test*.jar'])
+def graphAvailable = railJars.files.any { it.name.startsWith('ImmersiveRailroading-') &&
+        new java.util.zip.ZipFile(it).withCloseable { jar ->
+            jar.getEntry('cam72cam/immersiverailroading/track/graph/TrackSingleGeometrySegment.class') != null &&
+                    jar.getEntry('cam72cam/immersiverailroading/track/graph/VehicleData$Motion.class') != null
+        }
+}
+def buildRails = providers.gradleProperty('railCompat').getOrElse(graphAvailable.toString()).toBoolean()
+if (buildRails) {
+    if (!graphAvailable || !railJars.files.any { it.name.startsWith('UniversalModCore-') }) {
+        throw new GradleException('Put vehicle-view and graph-enabled IR and its matching UMC/TrackAPI jars in libs for -PrailCompat=true')
+    }
+    sourceSets.main.java.srcDir('src/ir/java')
+    sourceSets.test.java.srcDir('src/irTest/java')
+    tasks.register('stockSmoke', JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.output + sourceSets.main.output
+        mainClass = 'com.deepseasaltyfish.BeLodCompat.rail.StockSmoke'
+    }
+}
+logger.lifecycle("BE_LOD: compile optional IR rails and vehicles = ${buildRails}")
+
 dependencies {
     implementation "net.neoforged:neoforge:${neo_version}"
+    if (buildRails) compileOnly railJars
 
     // The full mod includes API 7.3.0. We also use DH core (Config and LodUtil).
     implementation "maven.modrinth:distanthorizons:${dh_version}-${minecraft_version}"
@@ -102,9 +130,9 @@ dependencies {
     def localIris = file('libs/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar')
     if (useDetailMods) {
         localRuntime fileTree(dir: 'libs', includes: [
-                'CreativeCore*1.21.1.jar', 'LittleTiles*1.21.1.jar', 'ImmersiveRailroading-1.21.1-neoforge-*.jar',
-                'UniversalModCore-1.21.1-neoforge-*.jar', 'TrackAPI-1.21.1-neoforge-*.jar'
+                'CreativeCore*1.21.1.jar', 'LittleTiles*1.21.1.jar'
         ], excludes: ['*-sources.jar', '*-javadoc.jar'])
+        localRuntime railJars
         if (localSodium.isFile()) {
             // Userdev sees the service wrapper's mod id first and drops the real nested
             // Sodium mod as a duplicate. Keep its services and JarJar metadata intact.
