@@ -21,6 +21,12 @@ public class ModConfigs {
     @CfgConfig.Comment("Experimental: draw distant IR rails and rolling stock with compatible Iris DH shader packs")
     public static volatile boolean distantIrisModels = true;
 
+    @CfgConfig.Comment("Opt in: DH model offsets and atlas sampling in recognized Photon / iteration / Bliss shaders (reload Iris pack)")
+    public static volatile boolean irisPatchModels = false;
+
+    @CfgConfig.Comment("Opt in: depth-aware vanilla/DH handover in supported Photon shaders (reload Iris pack)")
+    public static volatile boolean irisPatchTransition = false;
+
     @CfgConfig.Comment("Log distant rail submissions every five seconds")
     public static volatile boolean distantRailDebug = false;
 
