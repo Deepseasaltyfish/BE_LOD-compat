@@ -57,7 +57,7 @@ final class DistantRailRender {
         return data != null && !data.getRegions().isEmpty();
     }
 
-    void draw(RenderState state, Vec3d camera, boolean reverse, RailBridge bridge) {
+    void draw(RenderState state, Vec3d camera, boolean reverse, RailBridge bridge, DistantRailDepth.ShaderTarget target) {
         var projection = state.projection().copy().transpose().convertToMoj();
         var view = state.model_view().copy().transpose().convertToMoj();
         var frustum = new FrustumIntersection(projection.mul(view));
@@ -65,7 +65,7 @@ final class DistantRailRender {
         double range = ConfigGraphics.TrackRenderDistance;
         double overlap = Math.min(range, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0);
         double start = overlap * Math.clamp(ModConfigs.distantRailStartPercent, 0, 90) / 100.0;
-        boolean replay = bridge.prepare(start, overlap);
+        boolean replay = target == null && bridge.prepare(start, overlap);
         int budget = 2, drawn = 0, pending = 0, failed = 0, culled = 0, near = 0;
         long now = System.nanoTime();
         for (var region : data.getRegions().values()) {
@@ -112,7 +112,7 @@ final class DistantRailRender {
                             model.used = now;
                             var local = state.clone().translate(segment.origin).stage(RenderContext.Stage.BLOCK)
                                     .depth_test(true).depth_mask(true).lightmap(0, 1);
-                            if (model.draw(local, reverse)) {
+                            if (model.draw(local, reverse, target)) {
                                 drawn++;
                                 if (replay && distanceSq <= overlap * overlap) bridge.add(model.vbo, segment.origin);
                             } else pending++;
@@ -138,9 +138,9 @@ final class DistantRailRender {
 
         Model(VBO vbo) { this.vbo = vbo; }
 
-        boolean draw(RenderState state, boolean reverse) {
+        boolean draw(RenderState state, boolean reverse, DistantRailDepth.ShaderTarget target) {
             try (VBO.Binding binding = vbo.bind(state, false)) {
-                if (!binding.isLoaded()) return false;
+                if (!binding.isLoaded() || (target != null && !target.bind())) return false;
                 // UMC binds LEQUAL. DH 3.4.1 can use reversed depth in its own target.
                 if (reverse) RenderSystem.depthFunc(GL11.GL_GEQUAL);
                 try {

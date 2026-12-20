@@ -129,9 +129,14 @@ dependencies {
     def useDetailMods = providers.gradleProperty('localDetailMods').getOrElse('true').toBoolean()
     def localSodium = file('libs/sodium-neoforge-0.8.13-beta.1+mc1.21.1.jar')
     def localIris = file('libs/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar')
+    // The adapter targets the Iris 1.8.14 DH pipeline. Keep Iris out of the shipped jar.
+    if (buildRails && localIris.isFile()) {
+        compileOnly files(localIris)
+        sourceSets.main.java.srcDir('src/iris/java')
+    }
     if (useDetailMods) {
         localRuntime fileTree(dir: 'libs', includes: [
-                'CreativeCore*1.21.1.jar', 'LittleTiles*1.21.1.jar'
+                'CreativeCore*1.21.1.jar', 'LittleTiles*1.21.1.jar', 'IrisAdditions-1.6.2-mc1.21.1-neoforge.jar'
         ], excludes: ['*-sources.jar', '*-javadoc.jar'])
         localRuntime railJars
         if (localSodium.isFile()) {

@@ -11,7 +11,7 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import util.Matrix4;
 
 import java.util.ArrayList;
@@ -105,7 +105,7 @@ final class RailBridge {
                 stage, start, end, entries.size(), drawn);
     }
 
-    private static Matrix4 matrix(Matrix4f m) {
+    static Matrix4 matrix(Matrix4fc m) {
         return new Matrix4(m.m00(),m.m10(),m.m20(),m.m30(), m.m01(),m.m11(),m.m21(),m.m31(),
                 m.m02(),m.m12(),m.m22(),m.m32(), m.m03(),m.m13(),m.m23(),m.m33());
     }

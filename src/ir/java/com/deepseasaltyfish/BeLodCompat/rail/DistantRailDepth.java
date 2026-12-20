@@ -3,10 +3,12 @@ package com.deepseasaltyfish.BeLodCompat.rail;
 import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 import cam72cam.mod.ModCore;
+import cam72cam.mod.math.Vec3d;
 import cam72cam.mod.render.GlobalRender;
 import cam72cam.mod.render.ShaderHelper;
 import cam72cam.mod.render.opengl.RenderState;
@@ -17,6 +19,7 @@ import com.seibel.distanthorizons.api.enums.config.EDhApiDepthRange;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiRenderPass;
 import com.seibel.distanthorizons.api.methods.events.DhApiEventRegister;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeApplyShaderRenderEvent;
+import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeRenderCleanupEvent;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiCancelableEventParam;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
@@ -44,6 +47,20 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
         if (result.success) {
             NeoForge.EVENT_BUS.addListener(instance::beginFrame);
             NeoForge.EVENT_BUS.addListener(instance.bridge::afterTerrain);
+            if (ModList.get().isLoaded("iris")) instance.registerIris();
+        }
+    }
+
+    // Optional source set: LT-only and IR builds without the Iris development jar still work.
+    private void registerIris() {
+        try {
+            var type = Class.forName(getClass().getPackageName() + ".IrisRailPass")
+                    .asSubclass(DhApiBeforeRenderCleanupEvent.class);
+            var listener = type.getDeclaredConstructor(DistantRailDepth.class).newInstance(this);
+            var result = DhApiEventRegister.on(DhApiBeforeRenderCleanupEvent.class, listener);
+            ModCore.info("[IR-Distant] Iris DH cleanup registered=%s %s", result.success, result.message);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException error) {
+            ModCore.info("[IR-Distant] Optional Iris adapter unavailable: %s", error.toString());
         }
     }
 
@@ -72,16 +89,7 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
             var p = event.value;
             if (p == null || p.renderPass == EDhApiRenderPass.TRANSPARENT) return;
             var camera = GlobalRender.getCameraPos(p.partialTicks);
-            drawTracks = ModConfigs.distantRailModels && renderer.hasTracks();
-            drawStock = false;
-            if (ModConfigs.distantStockModels && !stockDisabled) {
-                try {
-                    drawStock = stock.prepare(camera);
-                } catch (RuntimeException | LinkageError error) {
-                    disableStock(error);
-                }
-            }
-            if (!drawTracks && !drawStock) return;
+            if (!prepare(camera)) return;
             var proxy = DhApi.Delayed.renderProxy;
             if (proxy == null) return;
             var color = proxy.getDhColorTextureGlId();
@@ -118,6 +126,43 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
         }
     }
 
+    // UMC's bind applies an entity shader, which also binds the *vanilla* depth target
+    // under Iris. Select the DH target only after bind, immediately before the draw.
+    interface ShaderTarget {
+        boolean bind();
+    }
+
+    boolean canDrawIris() {
+        return !disabled && !rendered && ModConfigs.distantIrisModels
+                && (ModConfigs.distantRailModels || ModConfigs.distantStockModels)
+                && RenderSystem.isOnRenderThread() && Minecraft.getInstance().player != null && !ModCore.isInReload();
+    }
+
+    boolean prepare(Vec3d camera) {
+        drawTracks = ModConfigs.distantRailModels && renderer.hasTracks();
+        drawStock = false;
+        if (ModConfigs.distantStockModels && !stockDisabled) {
+            try {
+                drawStock = stock.prepare(camera);
+            } catch (RuntimeException | LinkageError error) {
+                disableStock(error);
+            }
+        }
+        return drawTracks || drawStock;
+    }
+
+    void draw(RenderState state, Vec3d camera, boolean reverse, float partial, ShaderTarget target) {
+        rendered = true;
+        if (drawTracks) renderer.draw(state, camera, reverse, bridge, target);
+        if (drawStock) {
+            try {
+                stock.draw(state, camera, reverse, partial, target);
+            } catch (RuntimeException | LinkageError error) {
+                disableStock(error);
+            }
+        }
+    }
+
     private void disableStock(Throwable error) {
         stockDisabled = true;
         ModCore.info("[IR-Stock] Vehicle rendering disabled for this session: %s", error.toString());
@@ -129,7 +174,7 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
         return transpose ? result.transpose() : result;
     }
 
-    private void render(RenderState state, cam72cam.mod.math.Vec3d camera, int color, int depth,
+    private void render(RenderState state, Vec3d camera, int color, int depth,
                         boolean reverse, boolean zero, boolean glZero, float partial) {
         int oldFbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         int[] viewport = new int[4];
@@ -155,15 +200,7 @@ final class DistantRailDepth extends DhApiBeforeApplyShaderRenderEvent {
                 ModCore.info("[IR-Distant] DH targets=%dx%d reverse=%s zero=%s glZero=%s projection=%.5f,%.5f",
                         width, height, reverse, zero, glZero, m.m22, m.m23);
             }
-            rendered = true;
-            if (drawTracks) renderer.draw(state, camera, reverse, bridge);
-            if (drawStock) {
-                try {
-                    stock.draw(state, camera, reverse, partial);
-                } catch (RuntimeException | LinkageError error) {
-                    disableStock(error);
-                }
-            }
+            draw(state, camera, reverse, partial, null);
         } finally {
             // Do not keep DH textures alive across resize or a renderer reset.
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);

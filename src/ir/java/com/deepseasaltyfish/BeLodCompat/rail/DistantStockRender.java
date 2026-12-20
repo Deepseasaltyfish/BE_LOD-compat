@@ -66,7 +66,7 @@ final class DistantStockRender {
         return !tracked.isEmpty() || !source.cars.isEmpty() || ModConfigs.distantStockDebug;
     }
 
-    void draw(RenderState state, Vec3d camera, boolean reverse, float partial) {
+    void draw(RenderState state, Vec3d camera, boolean reverse, float partial, DistantRailDepth.ShaderTarget target) {
         var projection = state.projection().copy().transpose().convertToMoj();
         var view = state.model_view().copy().transpose().convertToMoj();
         var frustum = new FrustumIntersection(projection.mul(view));
@@ -86,7 +86,7 @@ final class DistantStockRender {
                 var p = stock.internal.getPosition(partial);
                 var pose = new StockPose(p.x, p.y, p.z, stock.getRotationYaw(partial),
                         stock.getRotationPitch(partial), stock.getRotationRoll(partial));
-                submit(state, camera, frustum, stock.getDefinitionID(), stock.getTexture(), pose, true, reverse, counts);
+                submit(state, camera, frustum, stock.getDefinitionID(), stock.getTexture(), pose, true, reverse, counts, target);
             }
             double irTick = source.renderTick(partial);
             float fraction = source.fraction(tick, partial);
@@ -102,7 +102,7 @@ final class DistantStockRender {
                 } else {
                     pose = car.pose().interpolate(car.previous(), fraction);
                 }
-                submit(state, camera, frustum, car.definition(), car.texture(), pose, false, reverse, counts);
+                submit(state, camera, frustum, car.definition(), car.texture(), pose, false, reverse, counts, target);
             }
         } finally {
             if (probe) {
@@ -123,7 +123,7 @@ final class DistantStockRender {
     }
 
     private void submit(RenderState state, Vec3d camera, FrustumIntersection frustum, String definition, String texture,
-                        StockPose pose, boolean live, boolean reverse, Counts counts) {
+                        StockPose pose, boolean live, boolean reverse, Counts counts, DistantRailDepth.ShaderTarget target) {
         double d2 = pose.distanceSq(camera.x, camera.y, camera.z);
         if (!(d2 <= (double) range * range)) {
             counts.culled++;
@@ -149,7 +149,7 @@ final class DistantStockRender {
                     .rotate(180 - pose.yaw(), 0, 1, 0).rotate(pose.pitch(), 1, 0, 0)
                     .rotate(pose.roll(), 0, 0, 1).rotate(-90, 0, 1, 0)
                     .stage(RenderContext.Stage.ENTITY).depth_mask(true).lightmap(0, 1);
-            if (!model.draw(def, local, texture, reverse)) counts.pending++;
+            if (!model.draw(def, local, texture, reverse, target)) counts.pending++;
             else if (counts.drawn++ == 0) {
                 counts.definition = definition;
                 counts.texture = texture == null || texture.isEmpty() ? "default" : texture;

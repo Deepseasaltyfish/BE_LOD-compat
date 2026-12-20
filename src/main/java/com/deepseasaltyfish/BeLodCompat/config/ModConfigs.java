@@ -9,7 +9,7 @@ public class ModConfigs {
     @CfgConfig.Comment("Enable debug logging")
     public static volatile boolean debugLogging = false;
 
-    @CfgConfig.Comment("Draw ordinary IR track graph models in DH (client, no shader pack, graph-enabled IR required)")
+    @CfgConfig.Comment("Draw ordinary IR track graph models in DH (client, graph-enabled IR required)")
     public static volatile boolean distantRailModels = true;
 
     @CfgConfig.Comment("Start the DH rail layer at this percent of vanilla view distance (0-90). Lower = earlier overlap during vanilla fade.")
@@ -17,6 +17,9 @@ public class ModConfigs {
 
     @CfgConfig.Comment("Also draw graph rails on the vanilla side of the DH fade, from distantRailStartPercent to vanilla view distance")
     public static volatile boolean distantRailVanillaBridge = true;
+
+    @CfgConfig.Comment("Experimental: draw distant IR rails and rolling stock with compatible Iris DH shader packs")
+    public static volatile boolean distantIrisModels = true;
 
     @CfgConfig.Comment("Log distant rail submissions every five seconds")
     public static volatile boolean distantRailDebug = false;
