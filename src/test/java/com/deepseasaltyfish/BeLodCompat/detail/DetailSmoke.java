@@ -48,8 +48,10 @@ public final class DetailSmoke {
     private static final BlockPos POS = new BlockPos(-65, -63, -1);
     private static final DetailStore STORE;
     static {
-        ModConfigs.detailDebugColors = Boolean.getBoolean("belod.checkDiagnostics");
-        if (ModConfigs.detailDebugColors) ModConfigs.detailCacheMiB = 16;
+        if (Boolean.getBoolean("belod.checkDiagnostics")) {
+            ModConfigs.dhDebug = ModConfigs.DebugMode.ALL;
+            ModConfigs.detailCacheMiB = 16;
+        }
         STORE = DetailStore.forLevel(DIMENSION);
     }
 
@@ -593,6 +595,40 @@ public final class DetailSmoke {
         Files.delete(dir);
     }
 
+    private static void distanceTiers() throws Exception {
+        // POS belongs to the negative-coordinate DH region centred at (-96, -32).
+        ModConfigs.dhDetailDistance = 128;
+        ModConfigs.Session.beginClientWorld();
+        try {
+            STORE.drain(k -> {});
+            STORE.updateDistance(128, -32, null);
+            var shell = draw(true, 1, false);
+            check(shell.size() == 6 && shell.stream().allMatch(q -> q.color == RED && q.textureTileId > 0), "painted LT shell");
+            STORE.updateDistance(128, -32, (x, z) -> x > 0);
+            check(draw(true, 1, false).size() == 6, "outside zoom cone");
+            STORE.updateDistance(128, -32, (x, z) -> x == -96 && z == -32);
+            check(draw(true, 1, false).size() == 10, "zoom restores exact mesh");
+            var dirty = new java.util.ArrayList<Long>();
+            STORE.drain(k -> { throw new AssertionError("unexpected neighbour reload"); }, dirty::add);
+            check(dirty.size() == 1, "one local promotion");
+            STORE.updateDistance(128, -32, null);
+            check(draw(true, 1, false).size() == 10, "zoom release hold");
+            for (int i = 0; i < 21; i++) STORE.sampleDistance();
+            STORE.updateDistance(128, -32, null);
+            check(draw(true, 1, false).size() == 6, "zoom expiration");
+            STORE.updateDistance(30, -32, null);
+            STORE.updateDistance(50, -32, null);
+            check(draw(true, 1, false).size() == 10, "distance hysteresis");
+            STORE.updateDistance(80, -32, null);
+            check(draw(true, 1, false).size() == 6, "distance demotion");
+        } finally {
+            ModConfigs.dhDetailDistance = 0;
+            ModConfigs.Session.beginClientWorld();
+        }
+        check(draw(true, 1, false).size() == 10, "disabled distance cap");
+        System.out.println("DH LT distance passed: shell, paint, zoom, local reload, cooldown, hysteresis and off");
+    }
+
     private static void zoomWindow() {
         var zoom = new DetailStore.ZoomWindow(new DetailDatabase.ReadTotals(0, 0, 0, 0), 0);
         check(!zoom.sample(4, 21, 0), "start zoom");
@@ -1027,7 +1063,7 @@ public final class DetailSmoke {
         event.update(level(), null, state, null, 0, 0, 0, POS.getX(), POS.getY(), POS.getZ());
         DetailMaterials.representativeColor(event);
         check(event.getColorAsInt() == 0xff2de1ff, "DH model-disabled column");
-        ModConfigs.detailDebugPendingOnly = true;
+        ModConfigs.dhDebug = ModConfigs.DebugMode.PENDING;
         check(ModConfigs.Session.debug() == ModConfigs.DebugMode.ALL, "config edit does not recolor live meshes");
         ModConfigs.Session.beginClientWorld();
         check(ModConfigs.Session.debug() == ModConfigs.DebugMode.PENDING, "pending-only takes priority on rejoin");
@@ -1053,7 +1089,7 @@ public final class DetailSmoke {
         STORE.close().get(10, TimeUnit.SECONDS);
         Files.delete(file);
         Files.delete(dir);
-        ModConfigs.detailDebugColors = ModConfigs.detailDebugPendingOnly = false;
+        ModConfigs.dhDebug = ModConfigs.DebugMode.OFF;
         ModConfigs.Session.beginClientWorld();
         check(ModConfigs.Session.debug() == ModConfigs.DebugMode.OFF, "normal colors on rejoin");
         var red = DetailSnapshot.readTiles(tiles("minecraft:stone", new int[]{RED}, new int[]{0,0,0,0,16,8,16}));
@@ -1144,6 +1180,7 @@ public final class DetailSmoke {
         var halves = tiles("minecraft:stone", new int[]{RED}, new int[]{0,0,0,0,8,16,16}, new int[]{0,8,0,0,16,16,16});
         STORE.capture(POS, halves, true, false);
         check(draw(true, 1, false).size() == 10, "covered interior faces");
+        distanceTiers();
         STORE.remove(POS);
         var gag = rail(.375f, null);
         var parent = new CompoundTag();

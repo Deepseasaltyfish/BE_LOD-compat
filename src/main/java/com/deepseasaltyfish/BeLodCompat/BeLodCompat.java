@@ -11,6 +11,7 @@ import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBlockMo
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBlockStateWrapperCreatedEvent;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -19,8 +20,8 @@ import net.neoforged.neoforge.common.NeoForge;
 public class BeLodCompat {
     public static final String MODID = "be_lod_compat";
 
-    public BeLodCompat(IEventBus modEventBus) {
-        ModConfigs.register();
+    public BeLodCompat(IEventBus modEventBus, ModContainer container) {
+        ModConfigs.register(modEventBus, container);
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(this::onClientSetup);
     }

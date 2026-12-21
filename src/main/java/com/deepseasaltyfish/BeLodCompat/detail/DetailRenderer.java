@@ -74,6 +74,7 @@ public final class DetailRenderer {
         DetailStore store = DetailStore.forLevel(dimension);
         // Consecutive boxes often share a state, even if every one has a different paint.
         var debug = ModConfigs.Session.debug();
+        boolean shell = lt && store.coarseLt(worldX, worldZ);
         boolean diagnose = lt && normalColors && debug == ModConfigs.DebugMode.ALL;
         DetailMaterials.Surface surface = null;
         String lastState = null;
@@ -82,8 +83,10 @@ public final class DetailRenderer {
             short localY = (short)(y + i);
             int worldY = level.getMinHeight() + localY;
             int foliage = 0;
-            DetailSnapshot data = store.model(worldX, worldY, worldZ);
-            store.report(lt, data, dimension, worldX, worldY, worldZ);
+            // Distant LT uses only the material index. Do not promote geometry, scan a save or
+            // count a successful shell as a missing model. IR is never subject to this cutoff.
+            DetailSnapshot data = shell ? null : store.model(worldX, worldY, worldZ);
+            if (!shell) store.report(lt, data, dimension, worldX, worldY, worldZ);
             List<Box> boxes;
             Material representative;
             if (lt && data instanceof Tiles tiles) {
@@ -94,20 +97,25 @@ public final class DetailRenderer {
                 if (representative == null) continue;
                 boxes = List.of(Box.of(0, rail.bottom(), 0, 256, rail.top(), 256, representative));
             } else {
-                // Missing data is not an empty block, and must not swallow the rest of a run.
+                // Both a distance shell and an unresolved cell use a cube, never the LT holder sprite.
+                Material coarse = shell ? store.representative(true, worldX, worldY, worldZ, 0) : null;
                 long key = BlockPos.asLong(worldX, worldY, worldZ);
-                boolean stats = lt && (debug != ModConfigs.DebugMode.OFF || ModConfigs.debugLogging);
+                boolean stats = lt && coarse == null && (debug != ModConfigs.DebugMode.OFF || ModConfigs.debugLogging);
                 boolean pending = stats && store.reading(key);
                 boolean highlight = pending && normalColors && debug != ModConfigs.DebugMode.OFF;
-                Material preview = lt && normalColors && !diagnose && !highlight ? store.preview(key) : null;
-                if (stats) store.reportMiss(pending, preview != null);
+                Material preview = lt && normalColors && !diagnose && !highlight
+                        ? (shell ? coarse : store.preview(key)) : null;
+                if (stats && !shell) store.reportMiss(pending, preview != null);
                 if (preview != null && !preview.state().equals(lastState)) {
                     surface = surfaces.resolve(preview, level, textures);
                     lastState = preview.state();
                 }
                 if (preview != null && preview.argb() == -1 && surface.leaf() == DetailMaterials.LeafTint.BIOME)
                     foliage = DetailFoliage.at(worldX, worldY, worldZ, runTop);
-                int fallback = highlight ? 0xffc040ff : diagnose ? 0xffff3020 : color;
+                int fallback = highlight ? 0xffc040ff : !diagnose ? color : coarse != null ? 0xff408aff : 0xffff3020;
+                byte cubeSky = sky;
+                if (shell && sky == 0 && ModConfigs.Session.SKYLIGHT && adjacent != null && level.hasSkyLight())
+                    cubeSky = DetailLighting.sideSky(store, worldX, worldY, worldZ, localY, adjacent, adjacentSets);
                 for (BoxFace face : BoxFace.ALL) {
                     int index = face.direction.faceIndex;
                     int argb = preview == null ? fallback : materialColor(surface, index, true, preview, preview,
@@ -115,7 +123,7 @@ public final class DetailRenderer {
                     short tile = preview == null ? 0 : surface.tileIds()[index];
                     builder.addModelQuad(CUBE[face.ordinal()], x, localY, z, 0, 0, 0,
                             ColorUtil.applyShade(argb, level.getShade(face.direction)), tile,
-                            preview == null ? materialId : surface.id(), sky, light, false);
+                            preview == null ? materialId : surface.id(), cubeSky, light, false);
                 }
                 continue;
             }

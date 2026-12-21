@@ -5,7 +5,6 @@ import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.*;
 import com.deepseasaltyfish.BeLodCompat.util.BlockDataUtil;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBlockColorOverrideEvent.EventParam;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
@@ -17,14 +16,11 @@ import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateTextureAndModelProvider;
 import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
-import net.minecraft.commands.arguments.blocks.BlockStateParser;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.FoliageColor;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 public final class DetailMaterials {
-    private static final Cache<String, BlockState> STATES = CacheBuilder.newBuilder().maximumSize(4096).build();
     private static final Cache<BlockRenderSet, Surface> SURFACES = CacheBuilder.newBuilder().weakKeys().build();
     private static final IBlockStateTextureAndModelProvider TEXTURES =
             SingletonInjector.INSTANCE.get(IBlockStateTextureAndModelProvider.class);
@@ -36,16 +32,8 @@ public final class DetailMaterials {
                 && java.util.Arrays.equals(texture.argbPixels, ERROR_GRID));
     }
 
-    private static BlockState parse(String name) {
-        try {
-            return BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK.asLookup(), name, false).blockState();
-        } catch (CommandSyntaxException invalid) {
-            return Blocks.STONE.defaultBlockState();
-        }
-    }
-
     static IBlockStateWrapper wrapper(Material material, IClientLevelWrapper level) {
-        BlockState state = STATES.asMap().computeIfAbsent(material.state(), DetailMaterials::parse);
+        BlockState state = TileStates.resolve(material.state());
         return (IBlockStateWrapper) DhApi.Delayed.wrapperFactory.getBlockStateWrapper(new Object[]{state}, level);
     }
 

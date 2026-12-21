@@ -33,6 +33,19 @@ public final class DetailStore {
         blocks = new SnapshotCache(bytes, key -> database != null && database.evicted(key));
     }
 
+    private final DetailDistance distance = new DetailDistance();
+    private long distanceTick;
+
+    boolean coarseLt(int x, int z) {
+        return ModConfigs.Session.detailDistance() > 0 && distance.coarse(region(x, z));
+    }
+
+    boolean sampleDistance() { return ModConfigs.Session.detailDistance() > 0 && (distanceTick++ & 3) == 0; }
+
+    void updateDistance(double x, double z, DetailDistance.Focus focus) {
+        distance.update(x, z, ModConfigs.Session.detailDistance(), focus, distanceTick, key -> invalidate(key, 1, false));
+    }
+
     private final Cache<Long, Integer> observed = CacheBuilder.newBuilder().maximumSize(4096).build();
     // Re-running a hash table iterator every tick can starve the same sections forever.
     // Repeated notifications merge in place, never jumping ahead of older repairs.

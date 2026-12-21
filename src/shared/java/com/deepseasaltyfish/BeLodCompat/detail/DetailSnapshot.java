@@ -1,6 +1,5 @@
 package com.deepseasaltyfish.BeLodCompat.detail;
 
-import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -40,11 +39,11 @@ public sealed interface DetailSnapshot {
         public Tiles { boxes = List.copyOf(boxes); }
 
         Tiles forCurrentSettings() {
-            if (boxes.size() <= ModConfigs.Session.MAX_BOXES && ModConfigs.Session.TRANSFORMS) return this;
+            if (boxes.size() <= TileSettings.MAX_BOXES && TileSettings.TRANSFORMS) return this;
             TileBuilder builder = new TileBuilder(256);
             builder.approximate = approximate;
             for (Box box : boxes) {
-                Tilt tilt = ModConfigs.Session.TRANSFORMS ? box.tilt : null;
+                Tilt tilt = TileSettings.TRANSFORMS ? box.tilt : null;
                 if (box.tilt != tilt) builder.approximate = true;
                 builder.add(box.material, box.min(0), box.min(1), box.min(2), box.max(0), box.max(1), box.max(2), tilt);
             }
@@ -112,7 +111,7 @@ public sealed interface DetailSnapshot {
         private boolean compacted;
         private int x = 256, y = 256, z = 256, ex, ey, ez;
 
-        TileBuilder(int grid) { this(grid, ModConfigs.Session.MAX_BOXES); }
+        TileBuilder(int grid) { this(grid, TileSettings.MAX_BOXES); }
         TileBuilder(int grid, int limit) {
             this.grid = grid;
             this.limit = limit;
@@ -148,7 +147,7 @@ public sealed interface DetailSnapshot {
             if (values.length < start + 6) return;
             Tilt tilt = null;
             if (values.length > start + 6) {
-                if (ModConfigs.Session.TRANSFORMS && reduction == null) tilt = Tilt.decode(values, start, grid);
+                if (TileSettings.TRANSFORMS && reduction == null) tilt = Tilt.decode(values, start, grid);
                 approximate |= tilt == null;
             }
             add(m, values[start], values[start+1], values[start+2], values[start+3], values[start+4], values[start+5], tilt);
