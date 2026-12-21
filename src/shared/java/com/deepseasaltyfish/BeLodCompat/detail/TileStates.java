@@ -8,10 +8,10 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
-final class TileStates {
+public final class TileStates {
     private static final Cache<String, BlockState> STATES = CacheBuilder.newBuilder().maximumSize(4096).build();
 
-    static BlockState resolve(String name) {
+    public static BlockState resolve(String name) {
         return STATES.asMap().computeIfAbsent(name, TileStates::parse);
     }
 

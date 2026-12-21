@@ -1,13 +1,13 @@
 package com.deepseasaltyfish.BeLodCompat.detail;
 
 /** Four pairs of 27-bit XYZ points; immutable even when shared across DH workers. */
-record Tilt(long a, long b, long c, long d, int flips, ClippedMesh mesh) {
+public record Tilt(long a, long b, long c, long d, int flips, ClippedMesh mesh) {
     Tilt(long a, long b, long c, long d, int flips) { this(a, b, c, d, flips, null); }
     static Tilt clipped(ClippedMesh mesh) { return new Tilt(0, 0, 0, 0, 0, mesh); }
     // CreativeCore BoxCorner: EUN, EUS, EDN, EDS, WUN, WUS, WDN, WDS -> XYZ high bits.
     private static final int[] CORNER = {3, 7, 1, 5, 2, 6, 0, 4};
 
-    static Tilt decode(int[] values, int start, int grid) {
+    public static Tilt decode(int[] values, int start, int grid) {
         int indicator = values[start + 6];
         if (indicator >= 0) return null; // legacy slices have no corner mask
         int count = Integer.bitCount(indicator & 0xffffff);
@@ -36,7 +36,7 @@ record Tilt(long a, long b, long c, long d, int flips, ClippedMesh mesh) {
         return new Tilt(pairs[0], pairs[1], pairs[2], pairs[3], (indicator >>> 24) & 63);
     }
 
-    int coordinate(int corner, int axis) {
+    public int coordinate(int corner, int axis) {
         long pair = switch (corner / 2) { case 0 -> a; case 1 -> b; case 2 -> c; default -> d; };
         return (int)(pair >>> ((corner % 2) * 27 + axis * 9)) & 511;
     }

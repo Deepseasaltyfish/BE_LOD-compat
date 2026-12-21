@@ -4,7 +4,7 @@ import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.Box;
 
 import java.util.List;
 
-enum TileFace {
+public enum TileFace {
     // Each corner: bit 0 = high X, bit 1 = high Y, bit 2 = high Z. Outward winding.
     DOWN(1, false, 4, 0, 1, 5),
     UP(1, true, 2, 6, 7, 3),
@@ -13,9 +13,9 @@ enum TileFace {
     WEST(0, false, 0, 4, 6, 2),
     EAST(0, true, 5, 1, 3, 7);
 
-    static final TileFace[] ALL = values();
-    final int axis;
-    final boolean positive;
+    public static final List<TileFace> ALL = List.of(values());
+    public final int axis;
+    public final boolean positive;
     private final int[] corners;
 
     TileFace(int axis, boolean positive, int... corners) {
@@ -24,7 +24,7 @@ enum TileFace {
         this.corners = corners;
     }
 
-    boolean covered(Box box, List<Box> others) {
+    public boolean covered(Box box, List<Box> others) {
         if (others.size() == 1 || box.tilt() != null) return false;
         int a = (axis + 1) % 3, b = (axis + 2) % 3;
         for (int i = 0; i < others.size(); i++) {
@@ -39,7 +39,7 @@ enum TileFace {
         return false;
     }
 
-    boolean fill(Box box, int triangle, float[] x, float[] y, float[] z, float[] u, float[] v) {
+    public boolean fill(Box box, int triangle, float[] x, float[] y, float[] z, float[] u, float[] v) {
         Tilt tilt = box.tilt();
         int start = 0;
         ClippedMesh mesh = tilt == null ? null : tilt.mesh();

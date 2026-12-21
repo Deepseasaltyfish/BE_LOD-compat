@@ -4,12 +4,12 @@ import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.Material;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 
 /** Count full (state, ARGB) pairs. Uniform cells need no histogram; ties keep encounter order. */
-final class MaterialVotes {
+public final class MaterialVotes {
     private Material first;
     private long weight;
     private Object2LongLinkedOpenHashMap<Material> counts;
 
-    void add(Material material, int amount) {
+    public void add(Material material, int amount) {
         if (counts == null) {
             if (first == null) first = material;
             if (first.equals(material)) {
@@ -22,7 +22,7 @@ final class MaterialVotes {
         counts.addTo(material, amount);
     }
 
-    Material winner() {
+    public Material winner() {
         if (counts == null) return first;
         Material best = first;
         long max = 0;

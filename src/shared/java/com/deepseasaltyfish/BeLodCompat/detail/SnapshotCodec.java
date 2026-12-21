@@ -8,11 +8,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 
 /** Versioned snapshot payload. No Minecraft registry IDs, atlas IDs or live objects on disk. */
-final class SnapshotCodec {
-    static final int MAX_BYTES = 512 * 1024;
+public final class SnapshotCodec {
+    public static final int MAX_BYTES = 512 * 1024;
     private static final int VERSION = 2;
 
-    static byte[] encode(DetailSnapshot snapshot) throws IOException {
+    public static byte[] encode(DetailSnapshot snapshot) throws IOException {
         var bytes = new ByteArrayOutputStream(128);
         var out = new DataOutputStream(bytes);
         out.writeByte(VERSION);
@@ -53,7 +53,7 @@ final class SnapshotCodec {
 
     // Both V1 and V2 put the representative state and paint first. Only read that
     // prefix for color samples; model requests still validate the full geometry.
-    static PreviewValue decodePreview(byte[] bytes) throws IOException {
+    public static PreviewValue decodePreview(byte[] bytes) throws IOException {
         var in = input(bytes);
         return switch (in.readUnsignedByte()) {
             case 1 -> readRail(in);
@@ -96,7 +96,7 @@ final class SnapshotCodec {
         return new Material(state, in.readInt());
     }
 
-    static DetailSnapshot decode(byte[] bytes) throws IOException {
+    public static DetailSnapshot decode(byte[] bytes) throws IOException {
         var in = input(bytes);
         int version = bytes[0];
         DetailSnapshot result = switch (in.readUnsignedByte()) {

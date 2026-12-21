@@ -46,7 +46,7 @@ displayURL="https://www.curseforge.com/minecraft/mc-mods/be-lod-compat" #optiona
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
-Example mod description.
+${mod_description}
 '''
 
 # The [[mixins]] block allows you to declare your mixin config to FML so that it gets loaded.

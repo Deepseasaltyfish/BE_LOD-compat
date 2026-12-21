@@ -23,7 +23,7 @@ public sealed interface DetailSnapshot {
         public static Box of(int x, int y, int z, int ex, int ey, int ez, Material material) {
             return of(x, y, z, ex, ey, ez, material, null);
         }
-        static Box of(int x, int y, int z, int ex, int ey, int ez, Material material, Tilt tilt) {
+        public static Box of(int x, int y, int z, int ex, int ey, int ez, Material material, Tilt tilt) {
             return new Box(x | (long)y << 8 | (long)z << 16 | (long)(ex - 1) << 24
                     | (long)(ey - 1) << 32 | (long)(ez - 1) << 40, material, tilt);
         }
@@ -38,7 +38,7 @@ public sealed interface DetailSnapshot {
         }
         public Tiles { boxes = List.copyOf(boxes); }
 
-        Tiles forCurrentSettings() {
+        public Tiles forCurrentSettings() {
             if (boxes.size() <= TileSettings.MAX_BOXES && TileSettings.TRANSFORMS) return this;
             TileBuilder builder = new TileBuilder(256);
             builder.approximate = approximate;
@@ -115,8 +115,8 @@ public sealed interface DetailSnapshot {
         private boolean compacted;
         private int x = 256, y = 256, z = 256, ex, ey, ez;
 
-        TileBuilder(int grid) { this(grid, TileSettings.MAX_BOXES); }
-        TileBuilder(int grid, int limit) {
+        public TileBuilder(int grid) { this(grid, TileSettings.MAX_BOXES); }
+        public TileBuilder(int grid, int limit) {
             this.grid = grid;
             this.limit = limit;
             this.window = Math.max(48, limit + 16);
@@ -147,7 +147,7 @@ public sealed interface DetailSnapshot {
         private int scale(int n) { return (n * 256 + grid / 2) / grid; }
 
         // NBT includes a leading face cache, live LittleBox.getArray() does not.
-        void addArray(Material m, int[] values, int start) {
+        public void addArray(Material m, int[] values, int start) {
             if (values.length < start + 6) return;
             Tilt tilt = null;
             if (values.length > start + 6) {
@@ -157,7 +157,7 @@ public sealed interface DetailSnapshot {
             add(m, values[start], values[start+1], values[start+2], values[start+3], values[start+4], values[start+5], tilt);
         }
 
-        void add(Material m, int a, int b, int c, int d, int e, int f) {
+        public void add(Material m, int a, int b, int c, int d, int e, int f) {
             add(m, a, b, c, d, e, f, null);
         }
 
@@ -179,7 +179,7 @@ public sealed interface DetailSnapshot {
             else reduction.add(m, a, b, c, d, e, f);
         }
 
-        Tiles build() {
+        public Tiles build() {
             Material representative = votes.winner();
             if (representative == null) return full() ? null : new Tiles(List.of(), null, approximate);
             if (full()) return new Tiles(List.of(Box.of(0, 0, 0, 256, 256, 256, representative)), representative, true);

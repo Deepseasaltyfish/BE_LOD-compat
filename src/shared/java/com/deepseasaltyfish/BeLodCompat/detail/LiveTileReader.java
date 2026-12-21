@@ -8,7 +8,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /** Client thread only. Copy live geometry without serializing the BE or rebuilding LT face caches. */
-final class LiveTileReader {
+public final class LiveTileReader {
     private static final String LT = "team.creative.littletiles.common.";
     private final Class<?> tiles = Class.forName(LT + "block.entity.BETiles");
     private final Method loaded = tiles.getMethod("hasLoaded");
@@ -23,11 +23,11 @@ final class LiveTileReader {
     private final Field x = box.getField("minX"), y = box.getField("minY"), z = box.getField("minZ");
     private final Field ex = box.getField("maxX"), ey = box.getField("maxY"), ez = box.getField("maxZ");
 
-    LiveTileReader() throws ReflectiveOperationException {}
+    public LiveTileReader() throws ReflectiveOperationException {}
 
-    boolean accepts(BlockEntity be) { return tiles.isInstance(be); }
+    public boolean accepts(BlockEntity be) { return tiles.isInstance(be); }
 
-    DetailSnapshot.Tiles copy(BlockEntity be) throws ReflectiveOperationException {
+    public DetailSnapshot.Tiles copy(BlockEntity be) throws ReflectiveOperationException {
         if (!(boolean)loaded.invoke(be)) return null;
         int size = count.getInt(grid.invoke(be));
         if (size < 1 || size > 65536) return null;

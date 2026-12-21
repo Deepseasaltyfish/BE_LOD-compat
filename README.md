@@ -1,17 +1,29 @@
-The Minecraft 1.21.1 development build uses Distant Horizons 3.4.1 with its bundled API 7.3.0.
-this mod needs Distant Horizons as dependency:https://modrinth.com/mod/distanthorizons
-
-Current Supported mod:
-LittleTiles
-ImmersiveRailroading
-
 # BeLodCompat
 
-This mod improves how Distant Horizons renders blocks from certain mods. Without it, those blocks may look wrong or disappear entirely in the distance.
+LittleTiles (LT) and Immersive Railroading (IR) in distant terrain. This branch targets **Minecraft 1.21.1 / NeoForge**. Install **one** of the following jars: they have the same mod ID and are not add-ons for each other.
+
+| Artifact in `build/libs/` | Required backend | Scope |
+| --- | --- | --- |
+| `be_lod_compat-<version>.jar` | Distant Horizons 3.4.0+ (developed against 3.4.1, API 7.3.0) | DH client and server integration; separate SQLite snapshot cache |
+| `be_lod_compat-<version>-neo-voxy.jar` | The modified Neo Voxy build with `SectionModelApi` | Client only; models stored with the Voxy world |
+
+A matching version number on a stock Voxy jar is **not** enough. Neither artifact bundles the backend or other mods. LT and IR are optional; install their respective dependencies when using them. For Forge 1.20.1 use the separate Forge version, not the jars built here.
+
+## Build and development
+
+Use JDK 21 and the Gradle wrapper. `./gradlew build` builds and checks the DH variant without requiring Voxy. `./gradlew voxyJar` builds only the Neo Voxy variant. `./gradlew backendJars` packages both, compiling shared code once. `runClient` is still the DH development runtime. See [build setup and IntelliJ import](docs/Development.md) for the required local jars, `voxyJarPath`, IR feature selection and tests.
+
+## Neo Voxy
+
+The LT provider captures immutable boxes, paint and transforms instead of expanding blocks into 1/8 cells. Neo Voxy handles section storage, mesh scheduling, lighting and rendering. Revisit old areas to capture data: the old LT cell table and DH's SQLite cache are not sources of box geometry. Distant shells use a representative material. They are not temporary placeholders: a first cold read can leave gaps, while an existing mesh stays visible until its replacement is ready. See [Neo Voxy integration](docs/Neo-Voxy-LT.md).
+
+## Immersive Railroading
+
+Track beds, track geometry and vehicles use different data. DH can read bed NBT without the optional graph integration. The full builds add Neo Voxy beds and both backends' track and rolling stock renderers. Track range follows IR's `TrackRenderDistance`; switches and turntables are skipped. Distant stock uses IR's vehicle view, motion samples and liveries, not full entity animation. Multiplayer requires a compatible IR server and client. Iris support depends on the active pipeline; rendering IR does not itself enable DH block models in a shader pack.
 
 ## LT and IR snapshots (NeoForge 1.21.1, DH 3.4.1)
 
-This build always keeps LT and IR holders in DH data. Detailed models and ordinary DH cubes use the same snapshots; changing the DH distance tier does not switch databases. Enable DH block models, non-colliding block models and `MERGE_SAME_BLOCKS` for detailed geometry. Use complete transparency for painted glass.
+See [DH notes and earlier experiments](docs/LT-DH-3.4.md). This build always keeps LT and IR holders in DH data. Detailed models and ordinary DH cubes use the same snapshots; changing the DH distance tier does not switch databases. Enable DH block models, non-colliding block models and `MERGE_SAME_BLOCKS` for detailed geometry. Use complete transparency for painted glass.
 
 **Upgrading from block replacement:** Old mode and database switches are ignored. Existing color-only databases are neither used nor deleted. LODs already rewritten as vanilla blocks cannot recover their original holder from a color. Revisit the affected chunks and have DH rebuild their data. Existing detailed snapshot databases remain compatible.
 
@@ -27,13 +39,6 @@ This build always keeps LT and IR holders in DH data. Detailed models and ordina
 - `gradlew detailSmoke detailDiagnosticsSmoke` checks the CPU geometry, diagnostic colors, and real SQLite round trips. Add `-PcheckLiveFormat=true` to compare against LT and CreativeCore in `libs/`. This is not an in-game rendering or performance test.
 - Local `runClient` uses LT, CreativeCore, IR, UMC and TrackAPI from `libs/` when present; disable with `-PlocalDetailMods=false`. They are not bundled. The development runtime uses NeoForge 21.1.219.
 
-## Requirements
-
-- Minecraft: 1.20.1 (Forge) or 1.21.1 (NeoForge)
-- Distant Horizons 3.4.0 or later for NeoForge 1.21.1 (3.0.2 or later for Forge 1.20.1)
-- LittleTiles (optional)
-- Immersive Railroading (optional)
-
 ## Configuration
 
 Both 1.21.1 artifacts register the same NeoForge TOML files. Only the installed backend's sections are active. The first run imports matching keys from `belodcompat.cfg` and `be_lod_voxy-client.toml` if the respective new file does not exist. The old files are not modified or watched.
@@ -41,29 +46,36 @@ Both 1.21.1 artifacts register the same NeoForge TOML files. Only the installed 
 - `config/be_lod_compat-common.toml`: logging, shared LT capture settings (`[littleTiles]`), DH storage (`[dh]`) and IR track-bed overrides (`[ir]`). Restart for changes to capture and storage.
 - `config/be_lod_compat-client.toml`: `[littleTiles]`, `[voxy]`, `[dh]` and `[ir]` render settings. Rejoin for debug colors and either detail distance; restart for DH texture alpha and skylight.
 
-The separate `neo-voxy` artifact requires the Neo Voxy build with `SectionModelApi`. Do not install both BE_LOD artifacts together. This backend currently handles LT only. It uses the world's Voxy storage, not DH's SQLite database. Voxy measures distance from the camera to each 16-block section center. DH uses horizontal distance to the center of each 64×64 model region. A 32-block hysteresis band avoids rebuilding repeatedly near the boundary. A replacement mesh is swapped in only when ready; there are no temporary loading cubes. Cold reads can still leave gaps. In Voxy debug text `unread` tracks the initial storage pass; `detail` and `shell` show queued + in-flight jobs. `zoom` shows boosted radius in blocks / number of promoted sections including the short cooldown.
+Voxy measures distance from the camera to each 16-block section center. DH uses horizontal distance to the center of each 64×64 model region. A 32-block hysteresis band avoids rebuilding repeatedly near the boundary. A replacement mesh is swapped in only when ready; there are no temporary loading cubes. Cold reads can still leave gaps. In Voxy debug text `unread` tracks the initial storage pass; `detail` and `shell` show queued + in-flight jobs. `zoom` shows boosted radius in blocks / number of promoted sections including the short cooldown.
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `detailMaxBoxes` | LT boxes per block before simplification (8–128). DH distance tiers are controlled by DH horizontal quality. | `48` |
-| `detailCacheMiB` | Estimated hot snapshot weight per dimension (16–512 MiB) | `256` |
-| `detailPreviewMiB` | LT material and IR bed previews per dimension (0–128 MiB, 0 makes color reads load full snapshots); no on-disk format change | `32` |
-| `detailPersistence` | Persist LT and IR snapshots in SQLite. If disabled, evicted data cannot be restored from disk. | `true` |
-| `detailTransforms` | Render supported LT corner transformations and clipped planes | `true` |
-| `detailTextureAlpha` | Use texture translucency on LT models (restart). Disable to keep paint alpha only, e.g. for comparison on glass-heavy builds. | `true` |
-| `detailSkylight` | Recover zero skylight through estimated LT openings and from adjacent lit columns in the model tier. Does not change block light or the DH database. | `true` |
+| `[littleTiles] detailMaxBoxes` | LT boxes per block before simplification (8–128). DH distance tiers are controlled by DH horizontal quality. | `48` |
+| `[dh] detailCacheMiB` | Estimated hot snapshot weight per dimension (16–512 MiB) | `256` |
+| `[dh] detailPreviewMiB` | LT material and IR bed previews per dimension (0–128 MiB, 0 makes color reads load full snapshots); no on-disk format change | `32` |
+| `[dh] detailPersistence` | Persist LT and IR snapshots in SQLite. If disabled, evicted data cannot be restored from disk. | `true` |
+| `[littleTiles] detailTransforms` | Render supported LT corner transformations and clipped planes | `true` |
+| `[dh] detailTextureAlpha` | Use texture translucency on LT models (restart). Disable to keep paint alpha only, e.g. for comparison on glass-heavy builds. | `true` |
+| `[dh] detailSkylight` | Recover zero skylight through estimated LT openings and from adjacent lit columns in the model tier. Does not change block light or the DH database. | `true` |
 | `[dh] debug` | `PENDING` highlights pending LT reads in magenta. `ALL` also shows exact (green), approximate (amber), missing (red), DH 1×1 (cyan) and coarser cubes (blue). | `"OFF"` |
 | `[littleTiles] zoomBoost` | Refine LT in the zoomed view. DH follows its own zoom cone. Neo Voxy scales the radius by optical magnification from 1.5× up to its render distance. Keep newly detailed meshes for about one second after leaving the zoomed view. | `true` |
 | `[dh] detailDistance` | Additional LT model cap in blocks. Farther models become representative cubes (blue in ALL debug). `0` leaves distance entirely to DH. This does not enable geometry in DH's coarse tiers or change IR. | `0` |
 | `[voxy] detailDistance` | LT detail radius in blocks. Farther sections bake representative material shells only. `0` uses native mesh LOD instead. | `384` |
 | `[voxy] debug` | `ALL` shows exact (green), approximate (amber) and distant shell (blue). | `"OFF"` |
 | `debugLogging` | Enable debug logging (some debug messages may not be written to the log in certain situations) | `false` |
-| `overrideIrRailBlock` | Force all IR rails to use a custom block instead of their bed fill material | `false` |
-| `overrideIrRailBlockId` | Block ID used when override is enabled (falls back to `minecraft:soul_sand` if invalid) | `minecraft:soul_sand` |
-| `getIrDataFromParentDirectly` | Retrieve bed fill color directly from parent rail (faster but may slow down slightly) | `false` |
-| `replaceIrIfAir` | Replace the bed fill color with a fallback if the original is air | `false` |
+| `[ir] overrideIrRailBlock` | Force all IR rails to use a custom block instead of their bed fill material | `false` |
+| `[ir] overrideIrRailBlockId` | Block ID used when override is enabled (falls back to `minecraft:soul_sand` if invalid) | `minecraft:soul_sand` |
+| `[ir] getIrDataFromParentDirectly` | Prefer a parent rail’s bed material even when the local material is known; retain local height | `false` |
+| `[ir] replaceIrIfAir` | Replace the bed fill color with a fallback if the original is air | `false` |
+| `[ir] distantRailModels` | Draw track geometry from the IR graph | `true` |
+| `[ir] distantRailStartPercent` | Start at this percentage of the smaller of vanilla view distance and IR track range (0–90) | `50` |
+| `[ir] distantRailVanillaBridge` | Cover the vanilla side of the DH fade (DH only) | `true` |
+| `[ir] distantStockModels` | Draw rolling stock from the IR vehicle view | `true` |
+| `[ir] distantStockDistance` | Vehicle view radius in blocks (64–4096) | `256` |
+| `[ir] distantIrisModels` | Allow distant IR rendering with compatible Iris pipelines | `true` |
+| `[ir] distantRailDebug`, `[ir] distantStockDebug` | Log track / vehicle submissions | `false` |
 
-## Commands
+## Commands (DH only)
 
 `/belodcompat showConfig` displays the active persistence setting and configuration values. The old block-cache dump and query commands have been removed.
 
