@@ -1058,7 +1058,7 @@ public final class DetailSmoke {
                 "only filter DH's actual error grid");
         reduction();
         var target = Arrays.stream(ColumnModel.class.getDeclaredMethods()).filter(m -> m.getName().equals("addModelQuadsToBuilder")).findFirst().orElseThrow();
-        var mixin = Class.forName("com.deepseasaltyfish.BeLodCompat.chunk.mixins.client.MixinColumnModel");
+        var mixin = Class.forName("com.deepseasaltyfish.BeLodCompat.mixin.dh.MixinColumnModel");
         var handler = Arrays.stream(mixin.getDeclaredMethods()).filter(m -> m.getName().equals("belod$draw")).findFirst().orElseThrow();
         check(handler.getParameterCount() == target.getParameterCount() + 1 && Arrays.equals(target.getParameterTypes(),
                 Arrays.copyOf(handler.getParameterTypes(), target.getParameterCount())), "DH mixin descriptor");

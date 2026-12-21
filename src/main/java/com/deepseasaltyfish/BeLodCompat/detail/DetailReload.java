@@ -1,6 +1,6 @@
 package com.deepseasaltyfish.BeLodCompat.detail;
 
-import com.deepseasaltyfish.BeLodCompat.chunk.mixins.client.LodQuadTreeAccessor;
+import com.deepseasaltyfish.BeLodCompat.mixin.dh.LodQuadTreeAccessor;
 import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.seibel.distanthorizons.core.api.internal.SharedApi;
 import com.seibel.distanthorizons.core.render.CameraZoom;

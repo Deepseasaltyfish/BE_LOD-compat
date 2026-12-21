@@ -1,20 +1,20 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "com.deepseasaltyfish.BeLodCompat.chunk.mixins",
+  "package": "com.deepseasaltyfish.BeLodCompat.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
-    "MixinChunkSerialize",
-    "MixinLevelChunk",
-    "MixinLevel"
+    "chunk.MixinChunkSerialize",
+    "chunk.MixinLevelChunk",
+    "chunk.MixinLevel"
   ],
   "client": [
-    "client.LodQuadTreeAccessor",
-    "client.MixinColumnModel",
-    "client.MixinFoliageBuild",
-    "client.MixinDetailSkylight",
-    "client.MixinColumnRenderBufferBuilder",
-    "client.MixinBETiles",
+    "dh.LodQuadTreeAccessor",
+    "dh.MixinColumnModel",
+    "dh.MixinFoliageBuild",
+    "dh.MixinDetailSkylight",
+    "dh.MixinColumnRenderBufferBuilder",
+    "lt.MixinBETiles",
     "client.MixinClientLevel",
     "client.MixinClientPacketListener"
   ],

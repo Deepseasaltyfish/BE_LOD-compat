@@ -114,7 +114,7 @@ if (buildRails) {
     tasks.register('stockSmoke', JavaExec) {
         dependsOn testClasses
         classpath = sourceSets.test.output + sourceSets.main.output
-        mainClass = 'com.deepseasaltyfish.BeLodCompat.rail.StockSmoke'
+        mainClass = 'com.deepseasaltyfish.BeLodCompat.ir.stock.StockSmoke'
     }
 }
 logger.lifecycle("BE_LOD: compile optional IR rails and vehicles = ${buildRails}")
