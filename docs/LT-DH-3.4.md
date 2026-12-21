@@ -2,7 +2,7 @@
 
 ## 当前版本（NeoForge 1.21.1）
 
-- 安装不带 `-neo-voxy` 后缀的 jar。开发基线是 DH 3.4.1 / API 7.3.0，入口 `dh.DhCompat`。源码与构建见[开发说明](Development.md)，所有选项和默认值见 [README](../README.md#configuration)。
+- 安装 `assembleDh` 生成的 `-dh.jar`。开发基线是 DH 3.4.1 / API 7.3.0，入口 `dh.DhCompat`。源码与构建见[开发说明](Development.md)，所有选项和默认值见 [README](../README.md#configuration)。
 - 已删除 `experimentalDetailModels` 和旧的单材质替换路径。DH 数据保留 LT / IR 宿主身份；详细模型、预览、普通体块共用一套快照。旧 LOD 如果已经被替换为其他方块，需要重新访问并重建数据。仅重建顶点找不回原宿主。
 - `config/be_lod_compat-common.toml` 管采集和存储；`config/be_lod_compat-client.toml` 管渲染。旧 `belodcompat.cfg` 只用于首次迁移。客户端 `[dh] debug` 支持 `"OFF"`、`"PENDING"` 和 `"ALL"`，重进世界生效。洋红表示建网格时有待处理请求，不表示缺材质。
 - `[dh] detailDistance = 0` 由 DH 决定模型范围。正数按相机到 64×64 区域中心的水平距离额外限制 LT，边界有 32 格滞回。`[littleTiles] zoomBoost` 可在 DH 缩放视野内放宽这层限制，不能让 DH 粗层直接绘制模型。下文的方案 C 仅做了离线研究，未启用。
@@ -36,7 +36,7 @@
 - `loadedChunks` 包含只读预览的 `previewReads`，`emptyReads` 是预览中没有 SQL 行的次数；`deferredBatches` 是因刷新积压而让出 I/O 的批次数，不是丢弃请求。仅洋红模式会优先显示待处理提示，不能通过 `previewHits=0` 判定预览失效。
 - 日志 `[BE_LOD] Details` 中 `positions`、`unique` 是当前缓存的位置数、唯一快照数；`dirty`、`readQueue`、`scanQueue`、`writeQueue` 表示待处理量。`LT model misses`、`evictedChunks`、`filledCells`、`migratedChunks`（本次会话已转换的旧区块）和 `skippedWrites` 等是累计次数，可能重复计入同一位置，排查时比较相邻记录的增量。
 - DH 可以按列禁用模型，例如生成阶段低于 FEATURES 的列；`horizontalQuality` 影响距离切层，和单格几何预算不是同一设置。诊断只覆盖保留 LT 身份的 LOD。两个调试配色开关退回菜单重进生效，其他 `detail*` 参数重启生效。
-- `gradlew detailSmoke detailDiagnosticsSmoke -PcheckLiveFormat=true` 增加对 `libs` 中 LT pre228 的 24 个角点分量交叉验证、越界楔形及封口、SQLite 冷读/删除/覆盖/断点迁移、压缩校验、扫描并发与刷新合并、取色和模型请求升级、预览索引、刷新顺序和回读限速、天空光、诊断配色及 CPU 面片验证。未做本版游戏实测、密集场景帧率压测、跨格 LT 遮挡或服务端远景同步。
+- `gradlew dhDetailSmoke dhDetailDiagnosticsSmoke -PcheckLiveFormat=true` 增加对 `libs` 中 LT pre228 的 24 个角点分量交叉验证、越界楔形及封口、SQLite 冷读/删除/覆盖/断点迁移、压缩校验、扫描并发与刷新合并、取色和模型请求升级、预览索引、刷新顺序和回读限速、天空光、诊断配色及 CPU 面片验证。未做本版游戏实测、密集场景帧率压测、跨格 LT 遮挡或服务端远景同步。
 
 ### 0.7.11a 离线回放
 
@@ -122,7 +122,7 @@
 
 - `BlockRenderRegistry.modelsDrawnAtDetailLevel` 只接受数据层 0、模型开启和带模型偏移的顶点格式。`ColumnRenderSource` 在启用纹理的粗层也保留 set ID。用户当前开启纹理，上限 2。无 set ID、渲染格式不支持、含水、非 LT 时优先保留 DH 路径。
 - `FullDataSourceV2.mergeInputTwoByTwoDataColumn` 对四列按 Y 边界切片，在 `determineMostCommonValueInColumnSlice` 排除空气后选出现次数最多的 ID，同票按输入顺序。单个 LT 加三格空气也可能变成整块 LT；反过来普通方块胜出时不能从父层定位 LT。父层的颜色、材质、纹理都不能还原这四个位置。`applyTopBlockData` 还可能把压缩后长段标成顶端方块，实际接管必须重新检查整个渲染段。
-- 候选接入点：`ColumnRenderBufferBuilder.makeLodRenderData` 内调用 `addRenderDataPointToBuilder` 前。`detailSmoke` 检查了调用点唯一和局部变量作用域；没有向运行时注入。一个 Detail 1 区域宽 128 格，Detail 2 宽 256 格。原点 = `DhSectionPos.getMinCornerBlockX/Z`；局部偏移 = `(rel << detail) + 子格偏移`，Y 仍为单格，查询世界 Y 时另加维度最低高度。不要把 2×2 或 4×4 的 Y 一起缩放。
+- 候选接入点：`ColumnRenderBufferBuilder.makeLodRenderData` 内调用 `addRenderDataPointToBuilder` 前。`dhDetailSmoke` 检查了调用点唯一和局部变量作用域；没有向运行时注入。一个 Detail 1 区域宽 128 格，Detail 2 宽 256 格。原点 = `DhSectionPos.getMinCornerBlockX/Z`；局部偏移 = `(rel << detail) + 子格偏移`，Y 仍为单格，查询世界 Y 时另加维度最低高度。不要把 2×2 或 4×4 的 Y 一起缩放。
 - `LodQuadTree` 以玩家到区域中心的距离计算目标层。当前 `BLOCK / EXTREME`、无缩放时，距离单位为 20×16，底数约 2.2，目标层 0→1、1→2、2→3 的理论门槛约为 704、1549、3407 格。四叉树按整个区域切换，实际不是一个固定半径的圆。可独立限制 LT 最远参与哪层；若要精确按距离切换，还需处理移动时网格失效与滞回。
 - **遮挡风险**：粗层不会按模型方式填 `topSet`、`bottomSet` 和 `AdjacentColumnSets`。`ColumnBox` 调用 `ColumnModel.hasFullFace(null, face)` 得到 true（已用实际方法检查）。缩小一根 LT 柱可能漏画其后普通墙面，不能只替换本柱。拟在同一个网格构建任务开始时预先确定接管清单，只有成功接管的区间才参与邻面修补，不能修改共享 `BlockRenderSet`。邻区和跨层边界需单独验证。
 
@@ -145,7 +145,7 @@
 
 - `TransitionProbe` 从原版大小的 DH 子列中生成稀疏占位掩码。每个父段只在 **全部** 子位置明确是空气或有快照的 LT、每层至少一格 LT、段高 ≤128、简化后估算 ≤512 面时接受。其他情况返回空计划，含普通方块的一段不会只替换一半。主动回退不代表原版 DH 一定能还原混合格内的每个方块。
 - 基线：每位置最多 12 / 6 面，超过就只保留该位置代表材质和紧包围盒；这会填掉位置内部空隙，不能作为屋顶和窗框的最终算法。跨格合并仅在一个 DH 区域内对轴对齐长方体做 X/Y/Z 三次整矩形拼合，变形盒单算。未按光照、UV、群系再拆分，也未剔内面，数据仅用于比较策略，不是 GPU 实际提交量。两层按同一地理范围各回放一次，不应相加估算同时显示的工作量。
-- 复现：仅使用**游戏关闭后、无待合并 WAL 的副本**。把两份库复制到 `build/city-probe/`，以 `gradlew transitionReplay --args="city-probe/dh-check.sqlite city-probe/c-check.db -5120 -15360 2048 -64"` 运行。参数是 DH 副本、0.7.9a 细节库副本、起点 X/Z、方形宽度（均 256 对齐）、世界最低 Y。测试只读，无需打开 Minecraft。`detailSmoke` 不需要任何存档。
+- 复现：仅使用**游戏关闭后、无待合并 WAL 的副本**。把两份库复制到 `build/city-probe/`，以 `gradlew dhTransitionReplay --args="city-probe/dh-check.sqlite city-probe/c-check.db -5120 -15360 2048 -64"` 运行。参数是 DH 副本、0.7.9a 细节库副本、起点 X/Z、方形宽度（均 256 对齐）、世界最低 Y。测试只读，无需打开 Minecraft。`dhDetailSmoke` 不需要任何存档。
 
 ### 接入前待办
 

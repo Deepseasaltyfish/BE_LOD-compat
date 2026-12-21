@@ -7,7 +7,7 @@ modId="${mod_id}"
 # FML selects one file per mod ID before loading mixins. At the same release,
 # the Maven qualifier matches the jar classifier and sorts after the plain DH version.
 version="${mod_version}-neo-voxy"
-displayName="BE LOD Compat: Neo Voxy"
+displayName="${mod_name}: Neo Voxy"
 description="LittleTiles and Immersive Railroading for Neo Voxy. Requires the SectionModelApi build."
 
 [[mixins]]

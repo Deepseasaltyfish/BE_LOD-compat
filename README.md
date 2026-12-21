@@ -4,7 +4,7 @@ LittleTiles (LT) and Immersive Railroading (IR) in distant terrain. This branch 
 
 | Artifact in `build/libs/` | Required backend | Scope |
 | --- | --- | --- |
-| `be_lod_compat-<version>.jar` | Distant Horizons 3.4.0+ (developed against 3.4.1, API 7.3.0) | DH client and server integration; separate SQLite snapshot cache |
+| `be_lod_compat-<version>-dh.jar` | Distant Horizons 3.4.0+ (developed against 3.4.1, API 7.3.0) | DH client and server integration; separate SQLite snapshot cache |
 | `be_lod_compat-<version>-neo-voxy.jar` | The modified Neo Voxy build with `SectionModelApi` | Client only; models stored with the Voxy world |
 
 If both LOD mods are installed, prefer the Neo Voxy edition. On NeoForge 21.1.219, installing both add-on jars from the same release selects the `-neo-voxy` variant before mixins load. This does not disable DH itself, check which renderer is active, or fall back when Neo Voxy is absent. Avoid mixing releases; FML selects by version. Use the DH edition only on dedicated servers.
@@ -13,7 +13,7 @@ A matching version number on a stock Voxy jar is **not** enough. Neither artifac
 
 ## Build and development
 
-Use JDK 21 and the Gradle wrapper. `./gradlew build` builds and checks the DH variant without requiring Voxy. `./gradlew voxyJar` builds only the Neo Voxy variant. `./gradlew backendJars` packages both, compiling shared code once. `runClient` launches DH in `runs/client`; `runVoxyClient` launches Neo Voxy in `runs/voxyClient` with its own saves and settings. See [build setup and IntelliJ import](docs/Development.md) for the required local jars, `voxyJarPath`, IR feature selection and tests.
+Use JDK 21 and the Gradle wrapper. For packaging without tests, use **Gradle → Tasks → BE LOD** in IntelliJ or run `./gradlew assembleDh`, `./gradlew assembleVoxy` or `./gradlew assembleBoth`. These tasks print the paths to the jars in `build/libs/`. Older jars without a backend suffix are not updated. `./gradlew build` builds and checks the DH variant without requiring Voxy. `runDhClient` launches DH in `runs/client`; `runVoxyClient` launches Neo Voxy in `runs/voxyClient` with its own saves and settings. See [build setup and IntelliJ import](docs/Development.md) for the required local jars, `voxyJarPath`, IR feature selection and tests.
 
 ## Neo Voxy
 
@@ -38,7 +38,7 @@ See [DH notes and earlier experiments](docs/LT-DH-3.4.md). This build always kee
 - **0.7.9a cache upgrade:** Back up the detail cache before testing if you might downgrade. Each 16×16 chunk now stores a compressed dictionary of exact binary snapshots and local position references. Existing V1/V2 rows are read immediately and packed in small transactions during idle time; no cache reset is needed. Large files shrink after a final SQLite `VACUUM` if enough disk space is available. Earlier versions cannot read packed chunks. This does not modify vanilla region files or DH's database.
 - With `[dh] debug = "ALL"` or `"PENDING"`, magenta marks a missing LT model whose chunk had a pending database read or saved-chunk scan when the mesh was built, not a missing texture. It remains visible until DH replaces that mesh. Only singleplayer can scan saved chunks; on a remote server a position never received by this client may remain unknown. Amber means approximated geometry, including unsupported transforms. Singleplayer can recapture old V1 approximations on demand from saved LT data without clearing the database. In `[BE_LOD] Details`, compare changes in cumulative misses and evictions against current `readQueue` and `dirty` sizes. `loadedChunks` includes `previewReads`; `deferredBatches` counts pauses, not dropped requests.
 - With detail persistence and either diagnostic coloring or debug logging enabled, `[BE_LOD] Zoom` summarizes snapshot reads, misses and peak repair queues 40 client ticks after zoom ends. Quick successive zooms share a window. Counts include concurrent work in that dimension, not DH build or GPU timings. The mod does not change DH zoom settings or scheduling.
-- `gradlew detailSmoke detailDiagnosticsSmoke` checks the CPU geometry, diagnostic colors, and real SQLite round trips. Add `-PcheckLiveFormat=true` to compare against LT and CreativeCore in `libs/`. This is not an in-game rendering or performance test.
+- `gradlew dhDetailSmoke dhDetailDiagnosticsSmoke` checks the CPU geometry, diagnostic colors, and real SQLite round trips. Add `-PcheckLiveFormat=true` to compare against LT and CreativeCore in `libs/`. This is not an in-game rendering or performance test.
 - Both development clients use LT, CreativeCore, IR, UMC and TrackAPI from `libs/` when present; disable these with `-PlocalDetailMods=false`. Neo Voxy still needs the local Sodium 0.8 jar. They are not bundled. The development runtime uses NeoForge 21.1.219.
 
 ## Configuration
