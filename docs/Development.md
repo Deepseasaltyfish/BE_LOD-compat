@@ -4,6 +4,8 @@
 
 两个后端共用 `be_lod_compat` 这个 mod ID，**选一个安装**。DH 版有服务端与客户端入口逻辑、DH 专用 Mixin 和 SQLite 缓存；Neo Voxy 版仅在客户端注册区段模型和渲染器。分包可以让加载器直接检查正确的前置，不需要在运行时屏蔽另一套 Mixin，也不必给没有 Voxy 的构建环境准备 Voxy。两端共用配置格式和快照代码，不共用世界数据库。
 
+**同时装了两个 LOD 本体时**，建议只放 `-neo-voxy.jar`。两个附属都放进去时，NeoForge 21.1.219 的 FML 4.0.42 会在加载 Mixin 前按模组 ID 和版本去重。Voxy 版的内部版本带 `-neo-voxy` 后缀，同一发布版本下排序高于 DH 版，因此只会激活 Voxy 附属。跨版本仍按版本排序，新 DH 版可能压过旧 Voxy 版。此选择不检查前置是否可用：如果没有 Neo Voxy，要移除 Voxy 附属；专服也只装 DH 版。附属不更改两个 LOD 本体的开关，也不解决它们同时绘制地形导致的冲突。
+
 在项目根目录用 JDK 21 和 Gradle Wrapper。Windows 示例：
 
 | 命令 | 结果 |
@@ -13,9 +15,12 @@
 | `.\gradlew.bat voxyJar` | 仅打包 Neo Voxy 版 `build/libs/be_lod_compat-<version>-neo-voxy.jar` |
 | `.\gradlew.bat backendJars` | 同时打两个包，共享源码只编译一次；不自动执行测试 |
 | `.\gradlew.bat build backendJars voxySmoke -PrailCompat=true -PcheckLiveFormat=true` | 本地完整构建与验证，需要下述本地依赖 |
-| `.\gradlew.bat runClient` | DH 开发客户端，不加载 Neo Voxy。测试 Neo Voxy 时用单独的游戏实例安装对应 jar |
+| `.\gradlew.bat runClient` | DH 开发客户端，目录 `runs/client`，不加载 Neo Voxy |
+| `.\gradlew.bat runVoxyClient` | Neo Voxy 开发客户端，目录 `runs/voxyClient`，不加载 DH |
 
 `<version>` 是 `gradle.properties` 里的 `mod_version`，已包含 Minecraft 版本。两个 jar 都不内嵌第三方模组。
+
+两个启动项直接使用项目源码，**不必**把 BE_LOD 或 LOD 本体再放进 `mods/`。它们的存档、配置、光影包和日志各自独立。要对照同一存档，先退出游戏，再复制存档副本到另一个实例的 `saves/`。
 
 ## IDEA 中的 Voxy 依赖
 
@@ -38,13 +43,13 @@
 | `voxy`（可选） | `src/voxyIr` | `voxy.ir`：IR 数据采集、Voxy 绘制与着色器 |
 | `sharedTest`、`dhTest`、`voxyTest` | 同名 `src/` 目录；`src/irTest` 按需加入 `sharedTest` | 独立 Java 测试程序，不进入发行包 |
 
-`main` 保留 NeoGradle 默认源集名，方便原有的 `runClient`、`runServer`、`jar` 和 CI 沿用。开发运行时把 `main` 和 `shared` 合为同一个模组。测试使用 `JavaExec`，不需要启动游戏或下载游戏音效、语言等资源；构建本身仍需 Gradle 和编译依赖。
+`main` 保留 NeoGradle 默认源集名，方便原有的 `runClient`、`runServer`、`jar` 和 CI 沿用。开发运行时把 `main` 或 `voxy` 与 `shared` 合为同一个模组，IDEA 的主模块也随启动项切换。测试使用 `JavaExec`，不需要启动游戏或下载游戏音效、语言等资源；构建本身仍需 Gradle 和编译依赖。
 
 ## 可选依赖和验证
 
 - `libs/` 中放 1.21.1 NeoForge 的 Immersive Railroading、UniversalModCore 和 TrackAPI，各留一套兼容版本。IR 需要 `TrackSingleGeometrySegment` 与 `VehicleData$Motion`。默认看到带这两个类的 IR 就启用轨道和车辆；`-PrailCompat=true` 要求完整依赖，`-PrailCompat=false` 明确不编入。后者保留 DH 的 NBT 道床，不含 Neo Voxy 的 IR 注册。
 - DH 的可选 Iris 绘制还需要 `libs/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar`。Voxy 的 Iris 路径通过 Voxy 管线适配，不直接依赖这个 Iris jar。
-- `runClient` 默认从 `libs/` 取本地测试模组；`-PlocalDetailMods=false` 切回开发用的远端 Sodium/Iris 组合，**不是**关闭编译时 IR 的选项。
+- 两个客户端默认从 `libs/` 取本地测试模组。`runVoxyClient` 使用与编译相同的 `voxyJarPath`，并需要 `libs/sodium-neoforge-0.8.13-beta.1+mc1.21.1.jar`。`-PlocalDetailMods=false` 下 DH 改用远端 Sodium/Iris 组合，Voxy 仍使用本地 Sodium 0.8，不加载可选测试模组；这不是关闭编译时 IR 的选项。
 - `configSmoke` 检查 TOML 默认值和迁移；`detailSmoke`、`detailDiagnosticsSmoke` 检查 DH 快照、SQLite、模型和调试颜色；`stockSmoke` 在启用 IR 时检查运动插值。`voxySmoke` 单独运行，验证 LT 面片和道床，可传 `-PvoxySamples=<样本文件>` 回放。`voxySmoke` 和 `detailSmoke -PcheckLiveFormat=true` 需要 `libs/` 下的 LittleTiles、CreativeCore。它们都不能替代进游戏检查遮挡、光影和实际帧率。
 
 后端说明：[DH](LT-DH-3.4.md) · [Neo Voxy](Neo-Voxy-LT.md) · [配置表](../README.md#configuration)

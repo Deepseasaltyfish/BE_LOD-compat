@@ -65,7 +65,7 @@ runs {
     configureEach {
         systemProperty 'forge.logging.markers', 'REGISTRIES'
         systemProperty 'forge.logging.console.level', 'debug'
-        modSource project.sourceSets.main
+        modSource (name == 'voxyClient' ? project.sourceSets.voxy : project.sourceSets.main)
         modSource project.sourceSets.shared
     }
 
@@ -75,6 +75,13 @@ runs {
         systemProperty 'mixin.env.remapRefMap', 'true'
         systemProperty 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
         argument '-mixin.config=be_lod_compat.mixins.json'
+    }
+
+    voxyClient {
+        runType 'client'
+        idea.primarySourceSet.set(project.sourceSets.voxy)
+        workingDirectory project.file('runs/voxyClient')
+        systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
     }
 
     server {
@@ -107,6 +114,10 @@ runs {
 // "optional", meaning it will not be pulled by dependents of this mod.
 configurations {
     runtimeClasspath.extendsFrom localRuntime
+    // Both dev clients need the same LT/IR and Sodium service jars, but not each other's backend.
+    detailDev
+    localRuntime.extendsFrom detailDev
+    voxyLocalRuntime.extendsFrom detailDev
 }
 
 // IR's offline graph is available in local 1.21.1 builds, not the published API.
@@ -140,6 +151,7 @@ if (buildRails) {
 }
 logger.lifecycle("BE_LOD: compile optional IR rails and vehicles = ${buildRails}")
 
+def localSodium = file('libs/sodium-neoforge-0.8.13-beta.1+mc1.21.1.jar')
 dependencies {
     sharedImplementation "net.neoforged:neoforge:${neo_version}"
     if (buildRails) sharedCompileOnly railJars
@@ -148,7 +160,6 @@ dependencies {
     implementation "maven.modrinth:distanthorizons:${dh_version}-${minecraft_version}"
     // LT pre228 targets Sodium 0.8 internals. Never mix the local pair with Sodium 0.6.
     def useDetailMods = providers.gradleProperty('localDetailMods').getOrElse('true').toBoolean()
-    def localSodium = file('libs/sodium-neoforge-0.8.13-beta.1+mc1.21.1.jar')
     def localIris = file('libs/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar')
     // The adapter targets the Iris 1.8.14 DH pipeline. Keep Iris out of the shipped jar.
     if (buildRails && localIris.isFile()) {
@@ -156,27 +167,32 @@ dependencies {
         sourceSets.main.java.srcDir('src/dhIris/java')
     }
     if (useDetailMods) {
-        localRuntime fileTree(dir: 'libs', includes: [
+        detailDev fileTree(dir: 'libs', includes: [
                 'CreativeCore*1.21.1.jar', 'LittleTiles*1.21.1.jar', 'IrisAdditions-1.6.2-mc1.21.1-neoforge.jar'
         ], excludes: ['*-sources.jar', '*-javadoc.jar'])
-        localRuntime railJars
-        if (localSodium.isFile()) {
-            // Userdev sees the service wrapper's mod id first and drops the real nested
-            // Sodium mod as a duplicate. Keep its services and JarJar metadata intact.
-            def sodiumDev = tasks.register('sodiumDev', Jar) {
-                archiveFileName = 'sodium-service-dev.jar'
-                destinationDirectory = layout.buildDirectory.dir('localRuntime')
-                from(zipTree(localSodium)) {
-                    exclude 'META-INF/neoforge.mods.toml', 'META-INF/MANIFEST.MF'
-                }
-                manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'sodium_service')
-            }
-            localRuntime files(sodiumDev)
-            if (localIris.isFile()) localRuntime files(localIris)
-        }
+        detailDev railJars
     } else {
         localRuntime "maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge"
         localRuntime "maven.modrinth:iris:1.8.12+1.21.1-neoforge"
+    }
+    if (localSodium.isFile()) {
+        // Userdev sees the service wrapper's mod id first and drops the real nested
+        // Sodium mod as a duplicate. Keep its services and JarJar metadata intact.
+        def sodiumDev = tasks.register('sodiumDev', Jar) {
+            archiveFileName = 'sodium-service-dev.jar'
+            destinationDirectory = layout.buildDirectory.dir('localRuntime')
+            from(zipTree(localSodium)) {
+                exclude 'META-INF/neoforge.mods.toml', 'META-INF/MANIFEST.MF'
+            }
+            manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'sodium_service')
+        }
+        if (useDetailMods) {
+            detailDev files(sodiumDev)
+            if (localIris.isFile()) detailDev files(localIris)
+        } else {
+            // Neo Voxy requires Sodium >=0.8.12 even without the optional test mods.
+            voxyLocalRuntime files(sodiumDev)
+        }
     }
 }
 
@@ -275,6 +291,14 @@ def voxyApi = file(providers.gradleProperty('voxyJarPath').getOrElse(
         '../../voxy_neo/build/libs/neo-voxy-0.5.0-mc1.21.1-neoforge.jar'))
 dependencies {
     voxyCompileOnly files(voxyApi)
+    voxyLocalRuntime files(voxyApi)
+}
+
+tasks.matching { it.name == 'runVoxyClient' }.configureEach {
+    doFirst {
+        if (!localSodium.isFile()) throw new GradleException(
+                "Neo Voxy needs the Sodium 0.8 development jar: ${localSodium}.")
+    }
 }
 
 tasks.named('compileVoxyJava') {

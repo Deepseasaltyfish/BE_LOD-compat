@@ -4,7 +4,9 @@ license="${mod_license}"
 
 [[mods]]
 modId="${mod_id}"
-version="${mod_version}"
+# FML selects one file per mod ID before loading mixins. At the same release,
+# the Maven qualifier matches the jar classifier and sorts after the plain DH version.
+version="${mod_version}-neo-voxy"
 displayName="BE LOD Compat: Neo Voxy"
 description="LittleTiles and Immersive Railroading for Neo Voxy. Requires the SectionModelApi build."
 
@@ -28,6 +30,7 @@ side="CLIENT"
 [[dependencies.${mod_id}]]
 modId="voxy"
 type="required"
+reason="Requires Neo Voxy with SectionModelApi. For Distant Horizons alone, remove the -neo-voxy jar and use the DH edition."
 versionRange="[0.5.0,)"
 ordering="AFTER"
 side="CLIENT"

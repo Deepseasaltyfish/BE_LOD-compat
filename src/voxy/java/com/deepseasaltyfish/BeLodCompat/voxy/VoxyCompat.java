@@ -41,6 +41,9 @@ public final class VoxyCompat {
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException("BE LOD requires the Neo Voxy build with SectionModelApi, not stock Voxy", e);
         }
+        if (ModList.get().isLoaded("distanthorizons")) {
+            LogUtils.getLogger().info("[BE_LOD] Both LOD mods detected. Using only the Neo Voxy integration; DH settings are unchanged.");
+        }
         var hosts = new HashSet<Block>();
         for (String name : new String[]{"tiles", "tiles_rendered", "tiles_ticking", "tiles_ticking_rendered"}) {
             BuiltInRegistries.BLOCK.getOptional(ResourceLocation.fromNamespaceAndPath("littletiles", name)).ifPresent(hosts::add);
