@@ -18,11 +18,14 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
+import net.neoforged.fml.ModList;
 import java.util.HashSet;
+import java.util.Set;
 
 @Mod(value = "be_lod_compat", dist = Dist.CLIENT)
 public final class VoxyCompat {
     private static LittleTilesProvider provider;
+    private static Set<Block> railHosts = Set.of();
 
     public VoxyCompat(IEventBus bus, ModContainer container) {
         ModConfigs.register(bus, container);
@@ -42,11 +45,32 @@ public final class VoxyCompat {
         for (String name : new String[]{"tiles", "tiles_rendered", "tiles_ticking", "tiles_ticking_rendered"}) {
             BuiltInRegistries.BLOCK.getOptional(ResourceLocation.fromNamespaceAndPath("littletiles", name)).ifPresent(hosts::add);
         }
-        if (hosts.isEmpty()) throw new IllegalStateException("No LittleTiles host blocks found");
-        var tiles = new LittleTilesProvider();
-        SectionModelApi.register(ResourceLocation.fromNamespaceAndPath("be_lod_compat", "littletiles"), hosts, tiles);
-        provider = tiles;
-        LogUtils.getLogger().info("[BE_LOD] Neo Voxy section models registered for {} LittleTiles blocks", hosts.size());
+        if (!hosts.isEmpty()) {
+            var tiles = new LittleTilesProvider();
+            SectionModelApi.register(ResourceLocation.fromNamespaceAndPath("be_lod_compat", "littletiles"), hosts, tiles);
+            provider = tiles;
+            LogUtils.getLogger().info("[BE_LOD] Neo Voxy section models registered for {} LittleTiles blocks", hosts.size());
+        }
+        if (!ModList.get().isLoaded("immersiverailroading") || !ModList.get().isLoaded("universalmodcore")) return;
+        var rails = new HashSet<Block>();
+        for (String name : new String[]{"block_rail", "block_rail_gag"}) {
+            BuiltInRegistries.BLOCK.getOptional(ResourceLocation.fromNamespaceAndPath("immersiverailroading", name)).ifPresent(rails::add);
+        }
+        if (rails.isEmpty()) return;
+        try {
+            // Neither an LT-only installation nor a build without graph jars links UMC classes.
+            var adapter = Class.forName("com.deepseasaltyfish.BeLodCompat.ir.voxy.VoxyRailIntegration");
+            adapter.getMethod("register", Set.class).invoke(null, rails);
+            railHosts = Set.copyOf(rails);
+        } catch (ReflectiveOperationException | LinkageError error) {
+            LogUtils.getLogger().warn("[BE_LOD] Optional Neo Voxy IR integration unavailable", error);
+        }
+    }
+
+    public static void changedRail(BlockEntity entity) {
+        if (entity.getLevel() instanceof ClientLevel level && railHosts.contains(entity.getBlockState().getBlock())) {
+            SectionModelApi.changed(level, entity.getBlockPos());
+        }
     }
 
     public static void changed(BlockEntity entity) {

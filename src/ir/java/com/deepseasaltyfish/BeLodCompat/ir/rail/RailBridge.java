@@ -20,7 +20,7 @@ import java.util.function.Supplier;
 import static org.lwjgl.opengl.GL32.*;
 
 /** Replay this frame's ready DH rails into vanilla depth before DH mixes the two images. */
-public final class RailBridge {
+public final class RailBridge implements DistantRailRender.Bridge {
     private record Entry(VBO vbo, Vec3d origin) {}
     private final ArrayList<Entry> entries = new ArrayList<>();
     private float start, end;
@@ -40,7 +40,7 @@ public final class RailBridge {
         if (!ModConfigs.distantRailVanillaBridge) disabled = false;
     }
 
-    boolean prepare(double start, double end) {
+    @Override public boolean prepare(double start, double end) {
         if (disabled || !ModConfigs.distantRailVanillaBridge || bridgeShader.get() == null
                 || !(end > start)) return false;
         this.start = (float) start;
@@ -49,7 +49,7 @@ public final class RailBridge {
         return true;
     }
 
-    void add(VBO vbo, Vec3d origin) {
+    @Override public void add(VBO vbo, Vec3d origin) {
         entries.add(new Entry(vbo, origin));
     }
 

@@ -7,7 +7,6 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.mojang.logging.LogUtils;
 import me.cortex.voxy.api.SectionModelProvider;
-import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
@@ -74,11 +73,6 @@ public final class LittleTilesProvider implements SectionModelProvider {
                 m -> new Material(TileStates.resolve(m.state()), m.argb(), m.argb() == -1));
     }
 
-    private static final class Quad {
-        final float[] x = new float[4], y = new float[4], z = new float[4], u = new float[4], v = new float[4];
-    }
-    private static final ThreadLocal<Quad> SCRATCH = ThreadLocal.withInitial(Quad::new);
-
     // Diagnostic material is a render-only substitution; the payload always contains real paint.
     private static final class Markers {
         static final Material SHELL = marker(0xff408aff), EXACT = marker(0xff25ef78), REDUCED = marker(0xffffae00);
@@ -107,7 +101,7 @@ public final class LittleTilesProvider implements SectionModelProvider {
         }
 
         @Override public void emit(VertexSink sink) {
-            Quad q = SCRATCH.get();
+            var q = ModelQuad.LOCAL.get();
             for (var box : tiles.boxes()) {
                 Material material = surface(box);
                 var tilt = box.tilt();
@@ -115,13 +109,9 @@ public final class LittleTilesProvider implements SectionModelProvider {
                 for (TileFace face : TileFace.ALL) {
                     if (face.covered(box, tiles.boxes())) continue;
                     int index = face.ordinal();
-                    Direction direction = Direction.from3DDataValue(index);
                     int end = mesh != null ? mesh.end(index) : tilt == null ? 1 : 2;
                     for (int part = mesh == null ? 0 : mesh.start(index); part < end; part++) {
-                        if (!face.fill(box, part, q.x, q.y, q.z, q.u, q.v)) continue;
-                        for (int i = 0; i < 4; i++) {
-                            sink.vertex(material, direction, q.x[i], q.y[i], q.z[i], q.u[i], q.v[i]);
-                        }
+                        q.emit(sink, material, face, box, part);
                     }
                 }
             }

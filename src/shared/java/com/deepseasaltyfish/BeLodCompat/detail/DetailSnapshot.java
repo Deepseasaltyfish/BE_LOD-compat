@@ -82,6 +82,10 @@ public sealed interface DetailSnapshot {
                 CompoundTag offset = data.getCompound("parent");
                 parent = pos.offset(offset.getInt("X"), offset.getInt("Y"), offset.getInt("Z")).immutable();
             }
+            return ofHeight(h, bed, parent);
+        }
+
+        public static Rail ofHeight(float h, String bed, BlockPos parent) {
             int units = Math.min(256, Math.round(Math.abs(h) * 256));
             return h < 0 ? new Rail(Math.min(255, units), 256, bed, parent)
                     : new Rail(0, Math.max(1, units), bed, parent);

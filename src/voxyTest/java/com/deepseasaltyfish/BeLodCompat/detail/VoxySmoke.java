@@ -1,6 +1,7 @@
 package com.deepseasaltyfish.BeLodCompat.detail;
 
 import com.deepseasaltyfish.BeLodCompat.detail.DetailSnapshot.*;
+import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.config.ModConfigs.VoxyDebug;
 import com.deepseasaltyfish.BeLodCompat.detail.LittleTilesProvider.TileModel;
 import me.cortex.voxy.api.SectionModelProvider;
@@ -36,11 +37,65 @@ public final class VoxySmoke {
         return count[0] / 4;
     }
 
+    private static void beds() throws IOException {
+        var pos = new net.minecraft.core.BlockPos(-17, -5, 32);
+        Rail raw = Rail.ofHeight(0.25f, "", pos);
+        var beds = new RailBedProvider(be -> raw);
+        check(!beds.nativeLod(), "no voxel simplification for beds");
+        var saved = beds.capture(null).encode();
+        var child = beds.decode(saved);
+        check(pos.equals(child.dependency()), "parent across sections");
+        var gravel = beds.decode(SnapshotCodec.encode(Rail.ofHeight(-0.75f, "minecraft:gravel", null)));
+        var air = beds.decode(SnapshotCodec.encode(Rail.ofHeight(1, "minecraft:air", null)));
+        var resolved = child.resolve(gravel);
+        check(java.util.Arrays.equals(saved, resolved.encode()), "resolved material leaked into raw data");
+        checkBed(child, Blocks.SOUL_SAND, 0f, .25f);
+        checkBed(resolved, Blocks.GRAVEL, 0f, .25f);
+        checkBed(gravel, Blocks.GRAVEL, .75f, 1f);
+        checkBed(beds.decode(SnapshotCodec.encode(Rail.ofHeight(0, "minecraft:gravel", null))), Blocks.GRAVEL, 0, 1/256f);
+        checkBed(beds.decode(SnapshotCodec.encode(Rail.ofHeight(-1, "minecraft:gravel", null))), Blocks.GRAVEL, 255/256f, 1);
+        var empty = child.resolve(air);
+        empty.materials(m -> { throw new AssertionError("air material"); });
+        empty.emit((m, face, x, y, z, u, v) -> { throw new AssertionError("air mesh"); });
+        byte[] local = SnapshotCodec.encode(Rail.ofHeight(.25f, "minecraft:stone", pos));
+        check(beds.decode(local).dependency() == null, "known material not dependent");
+        try {
+            ModConfigs.getIrDataFromParentDirectly = true;
+            checkBed(beds.decode(local).resolve(gravel), Blocks.GRAVEL, 0, .25f);
+            ModConfigs.replaceIrIfAir = true;
+            checkBed(beds.decode(air.encode()), Blocks.SOUL_SAND, 0, 1);
+            ModConfigs.overrideIrRailBlock = true;
+            checkBed(beds.decode(local), Blocks.SOUL_SAND, 0, .25f);
+            check(java.util.Arrays.equals(local, beds.decode(local).encode()), "display override persisted");
+        } finally {
+            ModConfigs.getIrDataFromParentDirectly = ModConfigs.replaceIrIfAir = ModConfigs.overrideIrRailBlock = false;
+        }
+        System.out.println("Neo Voxy beds passed: 1/256, inverted beds, UVs, parent replay, air and overrides");
+    }
+
+    private static void checkBed(SectionModelProvider.Model bed, net.minecraft.world.level.block.Block block, float bottom, float top) {
+        var materials = new HashSet<SectionModelProvider.Material>();
+        bed.materials(materials::add);
+        int[] count = {0};
+        bed.emit((m, face, x, y, z, u, v) -> {
+            check(m.state().is(block) && materials.contains(m), "bed material");
+            check(y == bottom || y == top, "bed height");
+            switch (face) {
+                case UP -> check(y == top, "top");
+                case DOWN -> check(y == bottom, "bottom");
+                default -> check(v == 1 - y, "cropped side UV");
+            }
+            count[0]++;
+        });
+        check(count[0] == 24, "bed faces");
+    }
+
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         net.neoforged.fml.loading.LoadingModList.of(List.of(), List.of(), List.of(), List.of(), java.util.Map.of());
         Bootstrap.bootStrap();
         com.deepseasaltyfish.BeLodCompat.config.ConfigSmoke.run();
+        beds();
         new LiveTileReader(); // Resolve the actual LT and CreativeCore accessors.
         var a = Box.of(0, 0, 0, 7, 256, 256, PAINT);
         var b = Box.of(7, 0, 0, 256, 256, 256, PAINT);

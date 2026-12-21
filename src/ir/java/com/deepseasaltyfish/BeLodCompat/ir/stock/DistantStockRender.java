@@ -48,7 +48,7 @@ public final class DistantStockRender {
     public void beginFrame() {
         tracked.clear();
         if (query != 0 && glGetQueryObjecti(query, GL_QUERY_RESULT_AVAILABLE) != 0) {
-            ModCore.info("[IR-Stock] DH vehicle samples passed=%d", glGetQueryObjecti(query, GL_QUERY_RESULT));
+            ModCore.info("[IR-Stock] vehicle samples passed=%d", glGetQueryObjecti(query, GL_QUERY_RESULT));
             glDeleteQueries(query);
             query = 0;
         }

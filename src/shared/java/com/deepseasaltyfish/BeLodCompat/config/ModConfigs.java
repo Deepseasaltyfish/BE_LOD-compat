@@ -70,7 +70,7 @@ public final class ModConfigs {
         var persist = common.comment("Store DH snapshots in SQLite. Restart required. Does not affect Voxy storage.")
                 .define("detailPersistence", flag(source, "detailPersistence", true));
         common.pop().push("ir");
-        var override = common.comment("Override IR track beds in DH.").define("overrideIrRailBlock", flag(source, "overrideIrRailBlock", false));
+        var override = common.comment("Override IR track beds in DH or Neo Voxy.").define("overrideIrRailBlock", flag(source, "overrideIrRailBlock", false));
         var id = common.comment("Replacement block ID. Invalid IDs fall back to soul sand.")
                 .define("overrideIrRailBlockId", source.getProperty("overrideIrRailBlockId", "minecraft:soul_sand"));
         var parent = common.comment("Read bed fill directly from the parent track, at extra cost.")
@@ -110,15 +110,15 @@ public final class ModConfigs {
                 .define("detailTextureAlpha", flag(source, "detailTextureAlpha", true));
         var sky = client.comment("Recover skylight through LT gaps. Restart required.").define("detailSkylight", flag(source, "detailSkylight", true));
         client.pop().push("ir");
-        var rails = client.comment("Render graph tracks in DH.").define("distantRailModels", flag(source, "distantRailModels", true));
+        var rails = client.comment("Render graph tracks in DH or Neo Voxy.").define("distantRailModels", flag(source, "distantRailModels", true));
         var start = client.comment("Start graph rails at this percentage of vanilla view distance.")
                 .defineInRange("distantRailStartPercent", number(source, "distantRailStartPercent", 50, 0, 90), 0, 90);
         var bridge = client.comment("Cover the vanilla side of the DH fade with graph rails.")
                 .define("distantRailVanillaBridge", flag(source, "distantRailVanillaBridge", true));
-        var iris = client.comment("Render distant IR with compatible Iris DH packs.").define("distantIrisModels", flag(source, "distantIrisModels", true));
+        var iris = client.comment("Render distant IR with compatible Iris packs (DH or Neo Voxy).").define("distantIrisModels", flag(source, "distantIrisModels", true));
         var railLog = client.comment("Log rail submissions.").define("distantRailDebug", flag(source, "distantRailDebug", false));
-        var stock = client.comment("Render IR rolling stock in DH.").define("distantStockModels", flag(source, "distantStockModels", true));
-        var range = client.comment("DH rolling stock radius in blocks.")
+        var stock = client.comment("Render IR rolling stock in DH or Neo Voxy.").define("distantStockModels", flag(source, "distantStockModels", true));
+        var range = client.comment("Distant rolling stock radius in blocks.")
                 .defineInRange("distantStockDistance", number(source, "distantStockDistance", 256, 64, 4096), 64, 4096);
         var stockLog = client.comment("Log rolling stock submissions.").define("distantStockDebug", flag(source, "distantStockDebug", false));
         client.pop();

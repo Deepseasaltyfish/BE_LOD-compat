@@ -25,8 +25,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/** One graph traversal and one VBO cache for both sides of the vanilla/DH handover. */
+/** Graph traversal and VBO cache shared by the DH and Neo Voxy adapters. */
 public final class DistantRailRender {
+    public interface Bridge {
+        boolean prepare(double start, double end);
+        void add(VBO vbo, Vec3d origin);
+    }
+
     private final WeakHashMap<TrackSingleGeometrySegment, Segment> cache = new WeakHashMap<>();
     private final Map<String, Model> models = new HashMap<>();
     private WorldData data;
@@ -58,7 +63,7 @@ public final class DistantRailRender {
         return data != null && !data.getRegions().isEmpty();
     }
 
-    public void draw(RenderState state, Vec3d camera, boolean reverse, RailBridge bridge, ShaderTarget target) {
+    public void draw(RenderState state, Vec3d camera, boolean reverse, Bridge bridge, ShaderTarget target) {
         var projection = state.projection().copy().transpose().convertToMoj();
         var view = state.model_view().copy().transpose().convertToMoj();
         var frustum = new FrustumIntersection(projection.mul(view));
@@ -66,7 +71,7 @@ public final class DistantRailRender {
         double range = ConfigGraphics.TrackRenderDistance;
         double overlap = Math.min(range, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0);
         double start = overlap * Math.clamp(ModConfigs.distantRailStartPercent, 0, 90) / 100.0;
-        boolean replay = target == null && bridge.prepare(start, overlap);
+        boolean replay = target == null && bridge != null && bridge.prepare(start, overlap);
         int budget = 2, drawn = 0, pending = 0, failed = 0, culled = 0, near = 0;
         long now = System.nanoTime();
         for (var region : data.getRegions().values()) {
@@ -128,7 +133,7 @@ public final class DistantRailRender {
         }
         if (ModConfigs.distantRailDebug && now >= nextLog) {
             nextLog = now + 5_000_000_000L;
-            ModCore.info("[IR-Distant] DH-API start=%.1f range=%.1f near=%d culled=%d pending=%d drawn=%d failed=%d models=%d",
+            ModCore.info("[IR-Distant] start=%.1f range=%.1f near=%d culled=%d pending=%d drawn=%d failed=%d models=%d",
                     start, range, near, culled, pending, drawn, failed, models.size());
         }
     }
@@ -142,7 +147,7 @@ public final class DistantRailRender {
         boolean draw(RenderState state, boolean reverse, ShaderTarget target) {
             try (VBO.Binding binding = vbo.bind(state, false)) {
                 if (!binding.isLoaded() || (target != null && !target.bind())) return false;
-                // UMC binds LEQUAL. DH 3.4.1 can use reversed depth in its own target.
+                // UMC binds LEQUAL. The LOD target may use reversed depth.
                 if (reverse) RenderSystem.depthFunc(GL11.GL_GEQUAL);
                 try {
                     binding.draw();

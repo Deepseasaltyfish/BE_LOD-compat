@@ -249,6 +249,12 @@ sourceSets {
         compileClasspath = sourceSets.main.compileClasspath.filter {
             !(it.name.toLowerCase(Locale.ROOT) ==~ /^(distanthorizons|immersiverailroading|universalmodcore|trackapi|iris-).*/)
         } + files(voxyApi)
+        if (buildRails) {
+            java.srcDirs('src/ir/java', 'src/voxyIr/java')
+            resources.srcDir('src/voxyIr/resources')
+            java.exclude('**/ir/dh/**', '**/ir/rail/RailBridge.java')
+            compileClasspath += railJars
+        }
     }
     voxyTest {
         compileClasspath = sourceSets.voxy.output + sourceSets.voxy.compileClasspath

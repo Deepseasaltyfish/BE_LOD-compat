@@ -3,5 +3,5 @@
   "minVersion": "0.8",
   "package": "com.deepseasaltyfish.BeLodCompat.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["VoxyTilesMixin"]
+  "client": ["VoxyTilesMixin", "VoxyRailMixin"]
 }
