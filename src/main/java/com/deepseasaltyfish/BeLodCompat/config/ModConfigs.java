@@ -33,9 +33,6 @@ public class ModConfigs {
     @CfgConfig.Comment("Log DH rolling stock sources and model submissions every five seconds")
     public static volatile boolean distantStockDebug = false;
 
-    @CfgConfig.Comment("Experimental DH 3.4.1 LT boxes / IR beds (restart required; use a test world)")
-    public static boolean experimentalDetailModels = false;
-
     @CfgConfig.Comment("LT exact box budget per block before simplification (8-128, restart). Does not change DH distance tiers.")
     public static int detailMaxBoxes = 48;
 
@@ -45,7 +42,7 @@ public class ModConfigs {
     @CfgConfig.Comment("Extra per-dimension LT material and IR bed previews in MiB (0-128, 0 disables, restart)")
     public static int detailPreviewMiB = 32;
 
-    @CfgConfig.Comment("Persist detailed snapshots separately from the legacy database (restart)")
+    @CfgConfig.Comment("Persist LT/IR snapshots in SQLite (restart). Disabling loses unloaded data after memory eviction.")
     public static boolean detailPersistence = true;
 
     @CfgConfig.Comment("Render supported LittleTransformableBox slopes and corner deformations (restart)")
@@ -67,7 +64,6 @@ public class ModConfigs {
 
     // Do not hot-switch representations while DH has cached block wrappers.
     public static final class Session {
-        public static final boolean DETAILS = experimentalDetailModels;
         public static final int MAX_BOXES = Math.clamp(detailMaxBoxes, 8, 128);
         public static final int CACHE_MIB = Math.clamp(detailCacheMiB, 16, 512);
         public static final int PREVIEW_MIB = Math.clamp(detailPreviewMiB, 0, 128);
@@ -104,15 +100,9 @@ public class ModConfigs {
     @CfgConfig.Comment("Replace the color if IR bedFill is Air.")
     public static volatile boolean replaceIrIfAir = false;
 
-    @CfgConfig.Comment("Enable database caching (requires restart)")
-    public static boolean enableDatabase = true;
-
-    @CfgConfig.Comment("Use asynchronous database writes (may improve performance but could lose data on crash)")
-    public static volatile boolean useAsyncDbWrite = true;
-
     public static void register() {
         CfgConfig.register(ModConfigs.class, "belodcompat.cfg");
-        if (Session.DETAILS) LOGGER.info("DH LT/IR detail: boxes={}, cache={} MiB, persist={}, transforms={}", Session.MAX_BOXES, Session.CACHE_MIB, Session.PERSIST, Session.TRANSFORMS);
+        LOGGER.info("DH LT/IR detail: boxes={}, cache={} MiB, persist={}, transforms={}", Session.MAX_BOXES, Session.CACHE_MIB, Session.PERSIST, Session.TRANSFORMS);
     }
 
     /**

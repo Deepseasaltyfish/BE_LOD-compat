@@ -1,6 +1,5 @@
 package com.deepseasaltyfish.BeLodCompat.mixin.dh;
 
-import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.detail.DetailRenderer;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.AdjacentColumnSets;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.ColumnModel;
@@ -22,7 +21,7 @@ public abstract class MixinColumnModel {
                                    long top, long bottom, BlockRenderSet topSet, BlockRenderSet bottomSet,
                                    ColumnRenderView[] adjacent, AdjacentColumnSets adjacentSets,
                                    boolean[] hidden, byte[] sideLights, CallbackInfo ci) {
-        if (ModConfigs.Session.DETAILS && DetailRenderer.draw(builder, level, set, textures, normalColors,
+        if (DetailRenderer.draw(builder, level, set, textures, normalColors,
                 x, y, z, height, worldX, worldZ, color, material, sky, light, adjacent, adjacentSets)) ci.cancel();
     }
 }

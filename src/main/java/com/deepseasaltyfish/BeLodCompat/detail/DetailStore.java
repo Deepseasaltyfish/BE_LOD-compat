@@ -51,7 +51,7 @@ public final class DetailStore {
 
     public static void clear() {
         LEVELS.keySet().forEach(DetailStore::unload);
-        if (ModConfigs.Session.DETAILS && ModConfigs.Session.PERSIST) DetailDatabase.finishSession();
+        if (ModConfigs.Session.PERSIST) DetailDatabase.finishSession();
     }
 
     void open(Path file) { open(file, null); }
@@ -278,6 +278,7 @@ public final class DetailStore {
         next = blocks.put(key, next);
         if (database != null) database.change(key, next);
         changed(pos);
+        if (database != null) database.paceLiveWriter();
         return true;
     }
 
@@ -286,6 +287,7 @@ public final class DetailStore {
         blocks.remove(pos.asLong());
         if (database != null) database.change(pos.asLong(), null);
         changed(pos);
+        if (database != null) database.paceLiveWriter();
     }
 
     private void changed(BlockPos pos) {

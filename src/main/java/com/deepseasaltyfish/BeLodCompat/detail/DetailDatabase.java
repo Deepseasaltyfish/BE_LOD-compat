@@ -57,7 +57,9 @@ final class DetailDatabase {
     }
     private final Map<Long, Change> pending = new ConcurrentHashMap<>();
     private volatile boolean stopped;
-    private boolean overloaded, warned;
+    private boolean warned;
+    private static final int WRITE_PRIORITY = 32768;
+    private static final int WRITE_PRESSURE = WRITE_PRIORITY * 2;
     // The store monitor protects this index. Once detached, an entire batch belongs to IO.
     private final Map<Long, Map<Long, Change>> outgoing = new LinkedHashMap<>();
     private Connection db;
@@ -242,15 +244,22 @@ final class DetailDatabase {
         if (previewLoading != null && previewLoading == chunk(pos)) previewLoading = null;
         // A saved copy can predate a live deletion even after the SQL tombstone commits.
         if (scanner != null && data == null) scanned.put(chunk(pos), true);
-        if (pending.size() >= 32768 && !pending.containsKey(pos)) {
-            if (!overloaded) LOG.warn("[BE_LOD] Snapshot backlog full; excess edits kept in memory only: {}", file);
-            overloaded = true;
-            skippedWrites.increment();
-            return;
-        }
         Change change = new Change(data);
         pending.put(pos, change);
         outgoing.computeIfAbsent(chunk(pos), ignored -> new HashMap<>()).put(pos, change);
+    }
+
+    // Only live producers may yield, and only after publishing the complete edit. Never
+    // wait on the I/O lane (saved chunk fills) or during the initial cache traversal.
+    // Release the store monitor so the writer can detach a batch. A slow disk must
+    // neither drop edits/tombstones nor make a single callback wait indefinitely.
+    void paceLiveWriter() {
+        if (stopped || pending.size() < WRITE_PRESSURE) return;
+        try {
+            store.wait(25);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void connect() throws Exception {
@@ -295,6 +304,12 @@ final class DetailDatabase {
             idleSince = 0;
             connect();
             if (!pending.isEmpty()) writeBatch();
+            // At the former drop threshold, drain writes first. Yield between batches
+            // so other dimensions, scan completions and session closes still run.
+            if (pending.size() >= WRITE_PRIORITY) {
+                resume();
+                return;
+            }
             boolean deferred = !reads.isEmpty() && readBatch();
             if (!probes.isEmpty()) scanMissing();
             // A deferred batch wakes on the 50 ms pump. Do not spin the shared IO lane.
@@ -382,6 +397,7 @@ final class DetailDatabase {
             throw e;
         } finally {
             db.setAutoCommit(true);
+            synchronized (store) { store.notifyAll(); }
         }
     }
 

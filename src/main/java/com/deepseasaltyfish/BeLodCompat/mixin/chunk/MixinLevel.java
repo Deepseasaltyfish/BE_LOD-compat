@@ -1,9 +1,6 @@
 package com.deepseasaltyfish.BeLodCompat.mixin.chunk;
 
 import com.deepseasaltyfish.BeLodCompat.detail.DetailStore;
-import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
-import com.deepseasaltyfish.BeLodCompat.common.cache.IRBlockDataCache;
-import com.deepseasaltyfish.BeLodCompat.common.cache.LTBlockDataCache;
 import com.deepseasaltyfish.BeLodCompat.util.BlockDataUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -28,16 +25,8 @@ public abstract class MixinLevel {
 
         String dimension = ((Level) (Object) this).dimension().location().toString();
         String newId = BuiltInRegistries.BLOCK.getKey(newState.getBlock()).toString();
-        if (ModConfigs.Session.DETAILS) {
-            if (!(littleTiles ? BlockDataUtil.isLtState(newId) : BlockDataUtil.isIrState(newId))) {
-                DetailStore.forLevel(dimension).remove(pos);
-            }
-            return;
-        }
-        if (littleTiles) {
-            if (!BlockDataUtil.isLtState(newId)) LTBlockDataCache.removeAt(pos, dimension);
-        } else if (!BlockDataUtil.isIrState(newId)) {
-            IRBlockDataCache.removeAt(pos, dimension);
+        if (!(littleTiles ? BlockDataUtil.isLtState(newId) : BlockDataUtil.isIrState(newId))) {
+            DetailStore.forLevel(dimension).remove(pos);
         }
     }
 }

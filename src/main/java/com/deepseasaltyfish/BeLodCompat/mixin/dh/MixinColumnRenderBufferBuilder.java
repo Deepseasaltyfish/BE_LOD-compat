@@ -1,6 +1,5 @@
 package com.deepseasaltyfish.BeLodCompat.mixin.dh;
 
-import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.detail.DetailRenderer;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -21,7 +20,7 @@ public abstract class MixinColumnRenderBufferBuilder {
             @Local(argsOnly = true) IClientLevelWrapper level, @Local(name = "faceSet") BlockRenderSet faces,
             @Local(name = "modelSet") BlockRenderSet model, @Local(name = "data") long data,
             @Local(name = "relX") int relX, @Local(name = "relZ") int relZ) {
-        if (!ModConfigs.Session.DETAILS || model != null || faces.blockState == null
+        if (model != null || faces.blockState == null
                 || !faces.blockState.allowApiModelOverride()) return original;
         return DetailRenderer.boxTextures(original, faces.blockState.getSerialString(), level, source.pos,
                 source.getDataDetailLevel(), relX, relZ, data);

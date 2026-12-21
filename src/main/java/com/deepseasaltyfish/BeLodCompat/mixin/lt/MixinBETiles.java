@@ -1,6 +1,5 @@
 package com.deepseasaltyfish.BeLodCompat.mixin.lt;
 
-import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.detail.DetailStore;
 import com.deepseasaltyfish.BeLodCompat.detail.LiveTileUpdates;
 import net.minecraft.client.Minecraft;
@@ -17,13 +16,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MixinBETiles {
     @Inject(method = "updateTiles(ZZ)V", at = @At("RETURN"), require = 0)
     private void belod$edited(boolean updateNeighbour, boolean rebuildFaces, CallbackInfo ci) {
-        if (ModConfigs.Session.DETAILS) LiveTileUpdates.changed((BlockEntity)(Object)this);
+        LiveTileUpdates.changed((BlockEntity)(Object)this);
     }
 
     // CreativeCore also sends updates outside the vanilla ClientboundBlockEntityDataPacket path.
     @Inject(method = "handleUpdate(Lnet/minecraft/nbt/CompoundTag;Z)V", at = @At("RETURN"), require = 0)
     private void belod$update(CompoundTag tag, boolean chunkUpdate, CallbackInfo ci) {
-        if (!ModConfigs.Session.DETAILS || chunkUpdate) return;
+        if (chunkUpdate) return;
         BlockEntity be = (BlockEntity)(Object)this;
         var level = be.getLevel();
         if (level != null && level == Minecraft.getInstance().level) {

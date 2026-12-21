@@ -20,7 +20,7 @@ public abstract class MixinDetailSkylight {
             @Local(argsOnly = true) boolean models, @Local(argsOnly = true) FullDataSourceV2 source,
             @Local(argsOnly = true, ordinal = 0) int x, @Local(argsOnly = true, ordinal = 1) int z,
             @Local(argsOnly = true) LongArrayList column, @Local(name = "fullDataIndex") int index) {
-        if (sky != 0 || index == 0 || !models || !ModConfigs.Session.DETAILS || !ModConfigs.Session.SKYLIGHT) return sky;
+        if (sky != 0 || index == 0 || !models || !ModConfigs.Session.SKYLIGHT) return sky;
         return DetailLighting.throughTiles(level, source, x, z, column, index);
     }
 }

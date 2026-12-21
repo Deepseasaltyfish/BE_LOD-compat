@@ -1,6 +1,5 @@
 package com.deepseasaltyfish.BeLodCompat.mixin.dh;
 
-import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.detail.DetailFoliage;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -18,7 +17,7 @@ public abstract class MixinFoliageBuild {
     // DH closes each FullDataSourceV2 before drawing. Both steps run in this call.
     @WrapMethod(method = "getAndBuildRenderData")
     private LodQuadBuilder belod$withFoliage(Operation<LodQuadBuilder> original) {
-        if (!ModConfigs.Session.DETAILS || DhSectionPos.getDetailLevel(pos) != DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL)
+        if (DhSectionPos.getDetailLevel(pos) != DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL)
             return original.call();
         try (var ignored = DetailFoliage.begin(pos)) {
             return original.call();

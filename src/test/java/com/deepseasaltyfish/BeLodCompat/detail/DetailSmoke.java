@@ -456,6 +456,50 @@ public final class DetailSmoke {
         Files.delete(dir);
     }
 
+    // Fill a burst before the writer can detach a batch. With the former 32K cap,
+    // the tail and the deletion silently disappeared. Cross the pacing threshold too.
+    private static void writeBurst(Tiles tiles) throws Exception {
+        var dir = Files.createTempDirectory(java.nio.file.Path.of("."), "burst-smoke-");
+        var file = dir.resolve("test.db");
+        var rail = new Rail(8, 120, "minecraft:gravel", POS.east());
+        var deleted = new BlockPos(0, 0, -16);
+        var seed = new DetailStore();
+        seed.open(file);
+        seed.publish(deleted, tiles);
+        seed.close().get(10, TimeUnit.SECONDS);
+
+        int count = 73728;
+        var writer = new DetailStore();
+        synchronized (writer) {
+            // Some packets arrive before the multiplayer world path is known.
+            for (int i = 0; i < count; i++) {
+                if (i == 35840) writer.open(file);
+                if (i == 40960) writer.remove(deleted);
+                writer.publish(new BlockPos(i & 255, i >>> 8, 0), (i & 1) == 0 ? tiles : rail);
+            }
+            writer.publish(BlockPos.ZERO, rail);
+        }
+        writer.close().get(15, TimeUnit.SECONDS);
+        var seen = new java.util.BitSet(count);
+        try (var db = java.sql.DriverManager.getConnection("jdbc:dh_sqlite:" + file); var table = new SnapshotTable(db)) {
+            var ltBytes = SnapshotCodec.encode(tiles);
+            var irBytes = SnapshotCodec.encode(rail);
+            for (int x = 0; x < 256; x += 16) {
+                table.read(SnapshotCache.chunk(BlockPos.asLong(x, 0, 0)), (pos, bytes) -> {
+                    int index = BlockPos.getX(pos) + 256 * BlockPos.getY(pos);
+                    check(BlockPos.getZ(pos) == 0 && index >= 0 && index < count && !seen.get(index), "burst position");
+                    check(Arrays.equals(bytes, index == 0 || (index & 1) != 0 ? irBytes : ltBytes), "burst payload");
+                    seen.set(index);
+                });
+            }
+            table.read(SnapshotCache.chunk(deleted.asLong()), (pos, bytes) -> { throw new AssertionError("lost deletion"); });
+        }
+        check(seen.cardinality() == count, "all burst edits persisted, got " + seen.cardinality());
+        Files.delete(file);
+        Files.delete(dir);
+        System.out.println("Snapshot burst passed: " + count + " LT/IR positions, overwrite and deletion after reopen");
+    }
+
     private static void awaitSnapshot(DetailStore store, Tiles expected) throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (store.get(-65, -63, -1) == null && System.nanoTime() < until) Thread.sleep(10);
@@ -1052,6 +1096,7 @@ public final class DetailSmoke {
         scanBurst();
         savedChunk();
         persistence(transformed());
+        writeBurst(transformed());
         textureHook();
         check(DetailMaterials.missingSprite(BlockFaceTexture.createErrorGridTexture())
                 && !DetailMaterials.missingSprite(BlockFaceTexture.createTexture(2, 2, new int[]{RED, BLUE, BLUE, RED})),

@@ -5,7 +5,6 @@
   "compatibilityLevel": "JAVA_17",
   "mixins": [
     "chunk.MixinChunkSerialize",
-    "chunk.MixinLevelChunk",
     "chunk.MixinLevel"
   ],
   "client": [
@@ -15,7 +14,6 @@
     "dh.MixinDetailSkylight",
     "dh.MixinColumnRenderBufferBuilder",
     "lt.MixinBETiles",
-    "client.MixinClientLevel",
     "client.MixinClientPacketListener"
   ],
   "server": [],

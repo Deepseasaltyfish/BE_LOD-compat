@@ -3,12 +3,7 @@ package com.deepseasaltyfish.BeLodCompat.chunk;
 import com.deepseasaltyfish.BeLodCompat.config.ModConfigs;
 import com.deepseasaltyfish.BeLodCompat.detail.DetailStore;
 import com.deepseasaltyfish.BeLodCompat.BeLodCompat;
-import com.deepseasaltyfish.BeLodCompat.common.DataBaseCache;
-import com.deepseasaltyfish.BeLodCompat.common.cache.IRBlockDataCache;
-import com.deepseasaltyfish.BeLodCompat.common.cache.LTBlockDataCache;
 import com.deepseasaltyfish.BeLodCompat.util.BlockDataUtil;
-import com.deepseasaltyfish.BeLodCompat.util.DatabaseManager;
-import com.deepseasaltyfish.BeLodCompat.util.DebugLogger;
 import com.deepseasaltyfish.BeLodCompat.util.WorldPathUtil;
 import com.seibel.distanthorizons.api.enums.config.EDhApiWorldCompressionMode;
 import com.seibel.distanthorizons.core.config.Config;
@@ -16,7 +11,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.api.distmarker.Dist;
@@ -28,16 +22,12 @@ import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 
-import java.io.IOException;
 import java.nio.file.Path;
-import java.util.concurrent.ConcurrentHashMap;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 @EventBusSubscriber(modid = BeLodCompat.MODID)
 public class ChunkEventHandler {
-
-    private static final DebugLogger LOGGER = DebugLogger.getLogger(ChunkEventHandler.class);
 
     @SubscribeEvent
     public static void onChunkLoad(ChunkEvent.Load event) {
@@ -56,62 +46,25 @@ public class ChunkEventHandler {
     }
 
     @SubscribeEvent
-    public static void onChunkUnload(ChunkEvent.Unload event) {
-        if (ModConfigs.Session.DETAILS) return;
-        if (!(event.getChunk() instanceof LevelChunk chunk)) return;
-        Level level = chunk.getLevel();
-        if (level.isClientSide()) return;
-        String dimName = level.dimension().location().toString();
-        ChunkPos pos = chunk.getPos();
-        LTBlockDataCache.removeChunkInMemory(pos, dimName);
-        IRBlockDataCache.removeChunkInMemory(pos, dimName);
-    }
-
-    @SubscribeEvent
     @OnlyIn(Dist.CLIENT)
     public static void onClientDisconnect(ClientPlayerNetworkEvent.LoggingOut event) {
         WorldPathUtil.setCachedServerIp(null);
         pendingLevel = null;
-        pendingDimName = null;
         clientWorldOpen = remoteLoggedIn = remoteIdentified = false;
-        if (ModConfigs.Session.DETAILS) {
-            if (Minecraft.getInstance().getSingleplayerServer() == null) DetailStore.clear();
-            return;
-        }
-        IRBlockDataCache.clearAll();
-        LTBlockDataCache.clearAll();
-        levelDbMap.values().forEach(DatabaseManager::close);
-        levelDbMap.clear();
-        LOGGER.info("Disconnected, cleared all block data Cache and closed all DB connections");
+        if (Minecraft.getInstance().getSingleplayerServer() == null) DetailStore.clear();
     }
 
     @SubscribeEvent
     public static void onWorldUnload(LevelEvent.Unload event) {
-        Level level = (Level) event.getLevel();
-        String dimName = level.dimension().location().toString();
-        if (ModConfigs.Session.DETAILS) {
-            // Integrated server and client share the same store. Only the server owns its lifetime.
-            if (!level.isClientSide() || remoteLoggedIn) DetailStore.unload(dimName);
-            if (pendingLevel == level) pendingLevel = null;
-            return;
-        }
-        Path dbFile = levelDbMap.remove(dimName);
-        if (dbFile != null) {
-            DatabaseManager.close(dbFile);
-            IRBlockDataCache.clearForDimension(dimName);
-            LTBlockDataCache.clearForDimension(dimName);
-            LOGGER.info("Closed database and cleared cache for dimension: {}", dimName);
-        } else {
-            LOGGER.info("No stored dbFile for dimension: {}", dimName);
-        }
+        if (!(event.getLevel() instanceof Level level)) return;
+        // Integrated server and client share a store. Only the server owns its lifetime.
+        if (!level.isClientSide() || remoteLoggedIn) DetailStore.unload(level.dimension().location().toString());
+        if (pendingLevel == level) pendingLevel = null;
     }
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         DetailStore.clear();
-        levelDbMap.values().forEach(DatabaseManager::close);
-        levelDbMap.clear();
-        LOGGER.info("Server stopped, closed all remaining DB connections");
     }
 
     @OnlyIn(Dist.CLIENT)
@@ -142,106 +95,37 @@ public class ChunkEventHandler {
         DetailStore.forLevel(dim).open(root.resolve("details").resolve(name + ".db"), scanner);
     }
 
-    private static Level pendingLevel = null;
-    private static String pendingDimName = null;
-    private static final ConcurrentHashMap<String, Path> levelDbMap = new ConcurrentHashMap<>();
+    private static Level pendingLevel;
 
     @SubscribeEvent
     public static void onLevelLoad(LevelEvent.Load event) {
-        Level level = (Level) event.getLevel();
-        if (!level.isClientSide() && level.getServer() == null) return;
-        if (ModConfigs.Session.DETAILS) {
-            if (level.isClientSide() && !clientWorldOpen) {
-                ModConfigs.Session.beginClientWorld();
-                clientWorldOpen = true;
-            }
-            if (!level.isClientSide()) openDetails(level);
-            else if (Minecraft.getInstance().getSingleplayerServer() == null) {
-                if (remoteIdentified) openDetails(level);
-                else if (!remoteLoggedIn) pendingLevel = level;
-            }
+        if (!(event.getLevel() instanceof Level level)) return;
+        if (!level.isClientSide()) {
+            if (level.getServer() != null) openDetails(level);
             return;
         }
-
-        if (level.isClientSide() && Minecraft.getInstance().getSingleplayerServer() == null) {
-            pendingLevel = level;
-            pendingDimName = level.dimension().location().getPath().replace('/', '_');
-            LOGGER.debug("Database open delayed for multiplayer client");
-            return;
+        if (!clientWorldOpen) {
+            ModConfigs.Session.beginClientWorld();
+            clientWorldOpen = true;
         }
-
-        Path dbFile = getDbFileForLevel(level);
-        if (dbFile == null) return;
-
-        openDatabase(level, dbFile);
-        if (level.isClientSide()) checkDhCompressionMode();
+        if (Minecraft.getInstance().getSingleplayerServer() == null) {
+            if (remoteIdentified) openDetails(level);
+            else if (!remoteLoggedIn) pendingLevel = level;
+        }
     }
 
     @SubscribeEvent
     @OnlyIn(Dist.CLIENT)
     public static void onClientLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
-        String sanitizedIp;
-        java.net.SocketAddress remoteAddr = event.getConnection().getRemoteAddress();
-        if (remoteAddr instanceof java.net.InetSocketAddress addr) {
-            var server = Minecraft.getInstance().getCurrentServer();
-            sanitizedIp = WorldPathUtil.serverKey(server == null ? null : server.ip, addr);
-        } else {
-            sanitizedIp = "singleplayer_local";//will not be used truly
+        var mc = Minecraft.getInstance();
+        remoteLoggedIn = mc.getSingleplayerServer() == null;
+        if (remoteLoggedIn && event.getConnection().getRemoteAddress() instanceof java.net.InetSocketAddress address) {
+            var server = mc.getCurrentServer();
+            WorldPathUtil.setCachedServerIp(WorldPathUtil.serverKey(server == null ? null : server.ip, address));
+            remoteIdentified = true;
+            if (pendingLevel != null) openDetails(pendingLevel);
         }
-        if (ModConfigs.Session.DETAILS) {
-            remoteLoggedIn = Minecraft.getInstance().getSingleplayerServer() == null;
-            remoteIdentified = remoteLoggedIn && remoteAddr instanceof java.net.InetSocketAddress;
-            if (remoteIdentified) {
-                WorldPathUtil.setCachedServerIp(sanitizedIp);
-                if (pendingLevel != null) openDetails(pendingLevel);
-            }
-            pendingLevel = null;
-            checkDhCompressionMode();
-            return;
-        }
-        WorldPathUtil.setCachedServerIp(sanitizedIp);
-
-        if (pendingLevel != null && pendingDimName != null) {
-            Path dbFile = getDbFileForLevel(pendingLevel);
-            if (dbFile != null) {
-                openDatabase(pendingLevel, dbFile);
-                LOGGER.info("Database opened after login");
-                if (pendingLevel.isClientSide()) checkDhCompressionMode();
-            }
-            pendingLevel = null;
-            pendingDimName = null;
-        }
-    }
-
-    private static Path getDbFileForLevel(Level level) {
-        Path worldRoot = WorldPathUtil.getWorldRootPath(level);
-        String dimName = level.dimension().location().getPath().replace('/', '_');
-        Path dbFile;
-        boolean isMultiplayerClient = worldRoot.toString().contains("belodcompat_servers");
-        if (isMultiplayerClient) {
-            dbFile = worldRoot.resolve(dimName + ".db");
-        } else {
-            Path dbRoot = worldRoot.resolve("belodcompat");
-            dbFile = dbRoot.resolve(dimName + ".db");
-            try {
-                java.nio.file.Files.createDirectories(dbRoot);
-            } catch (IOException e) {
-                LOGGER.error("Failed to create database directory", e);
-                return null;
-            }
-        }
-        LOGGER.info("getDbFileForLevel: level={}, worldRoot={}, dimName={}, result={}", level, worldRoot, dimName, dbFile);
-        return dbFile;
-    }
-
-    public static Path getDbFileForDimension(String dimName) {
-        return levelDbMap.get(dimName);
-    }
-
-    private static void openDatabase(Level level, Path dbFile) {
-        LOGGER.info("openDatabase called with dbFile: {}", dbFile);
-        DatabaseManager.open(dbFile);
-        DataBaseCache.initTable(dbFile);
-        levelDbMap.put(level.dimension().location().toString(), dbFile);
+        pendingLevel = null;
+        checkDhCompressionMode();
     }
 }
