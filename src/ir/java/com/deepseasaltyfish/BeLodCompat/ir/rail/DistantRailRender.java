@@ -76,7 +76,6 @@ public final class DistantRailRender {
         long now = System.nanoTime();
         for (var region : data.getRegions().values()) {
             for (var track : region.trackBlocks.values()) {
-                if (track.type.isTable() || track.type.isSwitch()) continue;
                 for (var branch : track.getPaths()) {
                     for (var single : branch.values()) {
                         if (single.pointsCache == null || single.pointsCache.isEmpty()) continue;
