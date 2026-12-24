@@ -5,4 +5,7 @@ package com.deepseasaltyfish.BeLodCompat.ir.render;
 @FunctionalInterface
 public interface ShaderTarget {
     boolean bind();
+
+    /** Clear a per-draw shader before UMC restores its own render state. */
+    default void unbind() {}
 }

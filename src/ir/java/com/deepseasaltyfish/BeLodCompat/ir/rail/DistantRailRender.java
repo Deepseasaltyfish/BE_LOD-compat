@@ -30,6 +30,7 @@ public final class DistantRailRender {
     public interface Bridge {
         boolean prepare(double start, double end);
         void add(VBO vbo, Vec3d origin);
+        void drawDistant(VBO.Binding binding);
     }
 
     private final WeakHashMap<TrackSingleGeometrySegment, Segment> cache = new WeakHashMap<>();
@@ -117,7 +118,7 @@ public final class DistantRailRender {
                             model.used = now;
                             var local = state.clone().translate(segment.origin).stage(RenderContext.Stage.BLOCK)
                                     .depth_test(true).depth_mask(true).lightmap(0, 1);
-                            if (model.draw(local, reverse, target)) {
+                            if (model.draw(local, reverse, target, bridge)) {
                                 drawn++;
                                 if (replay && distanceSq <= overlap * overlap) bridge.add(model.vbo, segment.origin);
                             } else pending++;
@@ -143,14 +144,16 @@ public final class DistantRailRender {
 
         Model(VBO vbo) { this.vbo = vbo; }
 
-        boolean draw(RenderState state, boolean reverse, ShaderTarget target) {
+        boolean draw(RenderState state, boolean reverse, ShaderTarget target, Bridge bridge) {
             try (VBO.Binding binding = vbo.bind(state, false)) {
                 if (!binding.isLoaded() || (target != null && !target.bind())) return false;
                 // UMC binds LEQUAL. The LOD target may use reversed depth.
                 if (reverse) RenderSystem.depthFunc(GL11.GL_GEQUAL);
                 try {
-                    binding.draw();
+                    if (target == null && bridge != null) bridge.drawDistant(binding);
+                    else binding.draw();
                 } finally {
+                    if (target != null) target.unbind();
                     if (reverse) RenderSystem.depthFunc(GL11.GL_LEQUAL);
                 }
                 return true;

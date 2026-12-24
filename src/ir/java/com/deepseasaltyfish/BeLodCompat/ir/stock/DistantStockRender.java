@@ -31,7 +31,7 @@ public final class DistantStockRender {
     private final Set<String> reported = new HashSet<>();
     private long nextLog, nextProbe, tick;
     private int range, query;
-    private double start;
+    private double vanillaRange;
     private boolean firstSubmission;
 
     public void clear() {
@@ -59,7 +59,7 @@ public final class DistantStockRender {
         var world = World.get(mc.level);
         tick = mc.level.getGameTime();
         range = Math.clamp(ModConfigs.distantStockDistance, 64, 4096);
-        start = Math.min(128, mc.options.getEffectiveRenderDistance() * 16.0) * 0.5;
+        vanillaRange = mc.options.getEffectiveRenderDistance() * 16.0;
         source.update(world, camera, range, tick);
         for (var stock : world.getEntities(EntityMoveableRollingStock.class)) {
             if (!stock.isDead() && stock.getDefinitionID() != null) tracked.put(stock.getUUID(), stock);
@@ -87,7 +87,8 @@ public final class DistantStockRender {
                 var p = stock.internal.getPosition(partial);
                 var pose = new StockPose(p.x, p.y, p.z, stock.getRotationYaw(partial),
                         stock.getRotationPitch(partial), stock.getRotationRoll(partial));
-                submit(state, camera, frustum, stock.getDefinitionID(), stock.getTexture(), pose, true, reverse, counts, target);
+                submit(state, camera, frustum, stock.getDefinitionID(), stock.getTexture(), pose,
+                        stock.internal.shouldRender(camera.x, camera.y, camera.z), reverse, counts, target);
             }
             double irTick = source.renderTick(partial);
             float fraction = source.fraction(tick, partial);
@@ -116,18 +117,22 @@ public final class DistantStockRender {
         }
         if (debug || (probe && !firstSubmission && counts.drawn > 0)) {
             nextLog = now + 5_000_000_000L;
-            ModCore.info("[IR-Stock] requests=%d tracked=%d view=%d near=%d culled=%d drawn=%d pending=%d failed=%d first=%s distance=%.1f reverse=%s texture=%s timed=%d held=%d",
-                    source.requests(), tracked.size(), source.cars.size(), counts.near, counts.culled,
+            ModCore.info("[IR-Stock] requests=%d tracked=%d view=%d vanillaRange=%.0f near=%d culled=%d drawn=%d pending=%d failed=%d first=%s distance=%.1f reverse=%s texture=%s timed=%d held=%d",
+                    source.requests(), tracked.size(), source.cars.size(), vanillaRange, counts.near, counts.culled,
                     counts.drawn, counts.pending, counts.failed, counts.definition, counts.distance, reverse, counts.texture, counts.timed, counts.held);
         }
         if (probe && counts.drawn > 0) firstSubmission = true;
     }
 
     private void submit(RenderState state, Vec3d camera, FrustumIntersection frustum, String definition, String texture,
-                        StockPose pose, boolean live, boolean reverse, Counts counts, ShaderTarget target) {
+                        StockPose pose, boolean vanillaEligible, boolean reverse, Counts counts, ShaderTarget target) {
         double d2 = pose.distanceSq(camera.x, camera.y, camera.z);
         if (!(d2 <= (double) range * range)) {
             counts.culled++;
+            return;
+        }
+        if (StockPose.isNear(d2, vanillaRange, vanillaEligible)) {
+            counts.near++;
             return;
         }
         try {
@@ -138,10 +143,6 @@ public final class DistantStockRender {
                 return;
             }
             var model = models.computeIfAbsent(def, DistantStockModel::new);
-            if (live && Math.sqrt(d2) + model.radius < start) {
-                counts.near++;
-                return;
-            }
             if (!frustum.testSphere((float)pose.x(), (float)pose.y(), (float)pose.z(), (float)model.radius)) {
                 counts.culled++;
                 return;

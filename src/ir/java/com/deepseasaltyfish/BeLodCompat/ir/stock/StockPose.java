@@ -7,6 +7,14 @@ record StockPose(double x, double y, double z, float yaw, float pitch, float rol
         return dx * dx + dy * dy + dz * dz;
     }
 
+    // Use the car origin, not the bounding sphere: a long coach must not switch to LOD sooner.
+    // Keep a short guard for snapshots during entity spawn/despawn, but still fill gaps when
+    // the server's tracking range or the client's entity distance is shorter than terrain range.
+    static boolean isNear(double distanceSq, double vanillaRange, boolean vanillaEligible) {
+        double start = vanillaEligible ? vanillaRange : Math.min(64, vanillaRange * 0.5);
+        return distanceSq < start * start;
+    }
+
     StockPose interpolate(StockPose previous, float partial) {
         if (previous == null || partial >= 1 || distanceSq(previous.x, previous.y, previous.z) > 64 * 64) return this;
         if (partial <= 0) return previous;

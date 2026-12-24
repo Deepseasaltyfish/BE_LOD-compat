@@ -54,6 +54,29 @@ public final class RailBridge implements DistantRailRender.Bridge {
         entries.add(new Entry(vbo, origin));
     }
 
+    // Use the same world-space lighting for the DH mesh and its vanilla transition.
+    // Iris owns its own shader and never enters this path.
+    @Override public void drawDistant(VBO.Binding binding) {
+        var shader = bridgeShader.get();
+        if (shader == null) {
+            binding.draw();
+            return;
+        }
+        shader.safeGetUniform("BandSquared").set(0f, 0f);
+        drawRail(binding, shader);
+    }
+
+    private static void drawRail(VBO.Binding binding, ShaderInstance shader) {
+        shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, RenderSystem.getModelViewMatrix(),
+                RenderSystem.getProjectionMatrix(), Minecraft.getInstance().getWindow());
+        try {
+            shader.apply();
+            binding.draw();
+        } finally {
+            shader.clear();
+        }
+    }
+
     public void afterTerrain(RenderLevelStageEvent event) {
         if (!prepared || consumed || !ModConfigs.distantRailModels || !ModConfigs.distantRailVanillaBridge) return;
         // Both stages precede the DH 3.4 opaque fade at the head of the cutout layer.
@@ -84,18 +107,12 @@ public final class RailBridge implements DistantRailRender.Bridge {
                 var local = state.clone().translate(entry.origin);
                 try (var binding = entry.vbo.bind(local, false)) {
                     if (!binding.isLoaded()) continue;
-                    // Binding owns the mesh, textures, matrices and lightmap. Only substitute the
-                    // program for this draw, without changing UMC's shared shader or its resources.
-                    shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, RenderSystem.getModelViewMatrix(),
-                            RenderSystem.getProjectionMatrix(), mc.getWindow());
                     try {
-                        shader.apply();
                         RenderSystem.depthFunc(depth);
-                        binding.draw();
+                        drawRail(binding, shader);
                         drawn++;
                     } finally {
                         RenderSystem.depthFunc(GL_LEQUAL);
-                        shader.clear();
                     }
                 }
             }

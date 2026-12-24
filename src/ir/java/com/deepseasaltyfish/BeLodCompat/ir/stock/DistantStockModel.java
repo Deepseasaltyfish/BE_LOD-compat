@@ -39,8 +39,12 @@ final class DistantStockModel {
                         drawRanges = StockMesh.of(def.getModel()).ranges(def.itemGroups);
                     }
                     if (drawRanges.length == 0 || !target.bind()) return false;
-                    for (int i = 0; i < drawRanges.length; i += 2) {
-                        GL11.glDrawArrays(GL11.GL_TRIANGLES, drawRanges[i], drawRanges[i + 1]);
+                    try {
+                        for (int i = 0; i < drawRanges.length; i += 2) {
+                            GL11.glDrawArrays(GL11.GL_TRIANGLES, drawRanges[i], drawRanges[i + 1]);
+                        }
+                    } finally {
+                        target.unbind();
                     }
                 }
             } finally {

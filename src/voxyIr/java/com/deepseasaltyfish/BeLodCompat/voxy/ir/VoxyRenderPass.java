@@ -58,13 +58,12 @@ final class VoxyRenderPass implements LodPipelineHooks.Renderer {
         var mc = Minecraft.getInstance();
         if (IrisUtil.irisShadowActive()) return;
         // Some active packs use Voxy's ordinary color pipeline rather than its Iris MRTs.
-        boolean useShader = !(pipeline instanceof NormalRenderPipeline) || IrisUtil.irisShaderPackEnabled();
+        boolean packActive = !(pipeline instanceof NormalRenderPipeline) || IrisUtil.irisShaderPackEnabled();
         if (mc.player == null || mc.level == null || ModCore.isInReload()
-                || (useShader && !ModConfigs.distantIrisModels)) {
+                || (packActive && !ModConfigs.distantIrisModels)) {
             if (railsActive || stockActive) onResourceReload();
             return;
         }
-        if (!useShader) shader.reset();
         var camera = new Vec3d(view.cameraX, view.cameraY, view.cameraZ);
         boolean tracks = false, vehicles = false;
         if (!ModConfigs.distantRailModels) {
@@ -112,40 +111,37 @@ final class VoxyRenderPass implements LodPipelineHooks.Renderer {
             RenderSystem.setShaderFogEnd(1_000_001f);
             for (int unit = 0; unit < 3; unit++) glBindSampler(unit, 0);
             LodPipelineHooks.invalidateGlCaches();
-            if (useShader) {
-                if (!shader.prepare(pipeline, view)) return;
+            // Rails and rolling stock both need world-space shading and a real face index.
+            ShaderTarget models;
+            if (shader.prepare(pipeline, view)) {
+                models = () -> {
+                    if (!shader.bind(pipeline, view)) return false;
+                    setupDepth(depthFunc);
+                    return true;
+                };
             } else {
-                // UMC emits opacity; NormalRenderPipeline expects face/AO metadata instead.
+                if (packActive) return;
+                // UMC fallback only for the plain framebuffer. Encode up instead of opacity.
                 glBlendColor(0, 0, 0, 1f / 255f);
                 glBlendEquation(GL_FUNC_ADD);
-            }
-            ShaderTarget bind = () -> {
-                if (useShader) {
-                    if (!shader.bind(pipeline, view)) return false;
-                } else {
+                models = () -> {
                     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
                     glEnable(GL_BLEND);
                     glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_CONSTANT_ALPHA, GL_ZERO);
-                }
-                glEnable(GL_DEPTH_TEST);
-                glDepthFunc(depthFunc);
-                glDepthMask(true);
-                // Same marker as section meshes. Only a passing depth test may claim a pixel.
-                glEnable(GL_STENCIL_TEST);
-                glStencilFunc(GL_ALWAYS, 3, 0xff);
-                glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-                return true;
-            };
+                    setupDepth(depthFunc);
+                    return true;
+                };
+            }
             if (tracks) {
                 try {
-                    rails.draw(state, camera, reverse, null, bind);
+                    rails.draw(state, camera, reverse, null, models);
                 } catch (RuntimeException | LinkageError error) {
                     disableRails(error);
                 }
             }
             if (vehicles) {
                 try {
-                    stock.draw(state, camera, reverse, mc.getTimer().getGameTimeDeltaPartialTick(false), bind);
+                    stock.draw(state, camera, reverse, mc.getTimer().getGameTimeDeltaPartialTick(false), models);
                 } catch (RuntimeException | LinkageError error) {
                     disableStock(error);
                 }
@@ -161,6 +157,16 @@ final class VoxyRenderPass implements LodPipelineHooks.Renderer {
             RenderSystem.setShaderFogStart(start);
             RenderSystem.setShaderFogEnd(end);
         }
+    }
+
+    private static void setupDepth(int depthFunc) {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(depthFunc);
+        glDepthMask(true);
+        // Same marker as section meshes. Only a passing depth test may claim a pixel.
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_ALWAYS, 3, 0xff);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
     }
 
     private void disableRails(Throwable error) {

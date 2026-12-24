@@ -11,6 +11,7 @@ import com.deepseasaltyfish.BeLodCompat.ir.render.DrawState;
 import com.deepseasaltyfish.BeLodCompat.ir.render.ShaderTarget;
 import com.deepseasaltyfish.BeLodCompat.ir.stock.DistantStockRender;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.enums.config.EDhApiDepthDirection;
 import com.seibel.distanthorizons.api.enums.config.EDhApiDepthRange;
@@ -25,6 +26,7 @@ import net.minecraft.client.Minecraft;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import org.joml.Matrix3f;
 import org.lwjgl.opengl.GL;
 import util.Matrix4;
 
@@ -152,11 +154,37 @@ final class DhRenderPass extends DhApiBeforeApplyShaderRenderEvent {
         if (drawTracks) rails.draw(state, camera, reverse, bridge, target);
         if (drawStock) {
             try {
-                stock.draw(state, camera, reverse, partial, target);
+                stock.draw(state, camera, reverse, partial, target != null ? target : stockTarget(state));
             } catch (RuntimeException | LinkageError error) {
                 disableStock(error);
             }
         }
+    }
+
+    // No shader pack: share the rail shader, removing the camera rotation from UMC's
+    // per-car model-view matrix. Translation is irrelevant and gauge scale is uniform.
+    private static ShaderTarget stockTarget(RenderState state) {
+        var shader = IrIntegration.bridgeShader;
+        if (shader == null) return null;
+        var inverseView = new Matrix3f(state.model_view().copy().transpose().convertToMoj()).invert();
+        var model = new Matrix3f();
+        shader.safeGetUniform("BandSquared").set(0f, 0f);
+        return new ShaderTarget() {
+            @Override public boolean bind() {
+                var viewModel = RenderSystem.getModelViewMatrix();
+                shader.safeGetUniform("ModelToWorld").set(model.set(viewModel).mulLocal(inverseView));
+                shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, viewModel,
+                        RenderSystem.getProjectionMatrix(), Minecraft.getInstance().getWindow());
+                shader.apply();
+                return true;
+            }
+
+            @Override public void unbind() {
+                shader.clear();
+                // The next draw may be the vanilla rail replay, with baked orientations.
+                shader.safeGetUniform("ModelToWorld").set(model.identity());
+            }
+        };
     }
 
     private void disableStock(Throwable error) {
