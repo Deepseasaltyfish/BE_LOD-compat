@@ -39,7 +39,7 @@ public final class ModConfigs {
     public static volatile boolean distantRailModels = true, distantRailVanillaBridge = true;
     public static volatile boolean distantIrisModels = true, distantStockModels = true;
     public static volatile boolean distantRailDebug, distantStockDebug;
-    public static volatile int distantRailStartPercent = 50, distantStockDistance = 256;
+    public static volatile int distantRailStartPercent = 50, distantStockStartPercent = 80, distantStockDistance = 256;
 
     public static void register(IEventBus bus, ModContainer container) {
         define(FMLPaths.CONFIGDIR.get(), (type, file, spec, apply) -> bind(bus, container, type, file, spec, apply));
@@ -118,6 +118,8 @@ public final class ModConfigs {
         var iris = client.comment("Render distant IR with compatible Iris packs (DH or Neo Voxy).").define("distantIrisModels", flag(source, "distantIrisModels", true));
         var railLog = client.comment("Log rail submissions.").define("distantRailDebug", flag(source, "distantRailDebug", false));
         var stock = client.comment("Render IR rolling stock in DH or Neo Voxy.").define("distantStockModels", flag(source, "distantStockModels", true));
+        var stockStart = client.comment("Start distant cars at this percentage of vanilla view distance. Lower for more overlap; 100 disables overlap.")
+                .defineInRange("distantStockStartPercent", 80, 0, 100);
         var range = client.comment("Distant rolling stock radius in blocks.")
                 .defineInRange("distantStockDistance", number(source, "distantStockDistance", 256, 64, 4096), 64, 4096);
         var stockLog = client.comment("Log rolling stock submissions.").define("distantStockDebug", flag(source, "distantStockDebug", false));
@@ -136,6 +138,7 @@ public final class ModConfigs {
             distantIrisModels = iris.get();
             distantRailDebug = railLog.get();
             distantStockModels = stock.get();
+            distantStockStartPercent = stockStart.get();
             distantStockDistance = range.get();
             distantStockDebug = stockLog.get();
         });

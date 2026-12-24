@@ -73,6 +73,7 @@ Voxy measures distance from the camera to each 16-block section center. DH uses 
 | `[ir] distantRailStartPercent` | Start at this percentage of the smaller of vanilla view distance and IR track range (0–90) | `50` |
 | `[ir] distantRailVanillaBridge` | Cover the vanilla side of the DH fade (DH only) | `true` |
 | `[ir] distantStockModels` | Draw rolling stock from the IR vehicle view | `true` |
+| `[ir] distantStockStartPercent` | Start tracked vehicle LOD at this percentage of vanilla view distance (0–100). Lower values increase overlap. | `80` |
 | `[ir] distantStockDistance` | Vehicle view radius in blocks (64–4096) | `256` |
 | `[ir] distantIrisModels` | Allow distant IR rendering with compatible Iris pipelines | `true` |
 | `[ir] distantRailDebug`, `[ir] distantStockDebug` | Log track / vehicle submissions | `false` |

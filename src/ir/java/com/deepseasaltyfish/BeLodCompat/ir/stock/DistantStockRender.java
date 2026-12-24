@@ -31,7 +31,7 @@ public final class DistantStockRender {
     private final Set<String> reported = new HashSet<>();
     private long nextLog, nextProbe, tick;
     private int range, query;
-    private double vanillaRange;
+    private double vanillaRange, stockStart, fallbackStart;
     private boolean firstSubmission;
 
     public void clear() {
@@ -60,6 +60,10 @@ public final class DistantStockRender {
         tick = mc.level.getGameTime();
         range = Math.clamp(ModConfigs.distantStockDistance, 64, 4096);
         vanillaRange = mc.options.getEffectiveRenderDistance() * 16.0;
+        // shouldRender only checks entity range, not whether its chunk is actually drawn yet.
+        int percent = ModConfigs.distantStockStartPercent;
+        stockStart = StockPose.lodStart(vanillaRange, percent, true);
+        fallbackStart = StockPose.lodStart(vanillaRange, percent, false);
         source.update(world, camera, range, tick);
         for (var stock : world.getEntities(EntityMoveableRollingStock.class)) {
             if (!stock.isDead() && stock.getDefinitionID() != null) tracked.put(stock.getUUID(), stock);
@@ -117,8 +121,8 @@ public final class DistantStockRender {
         }
         if (debug || (probe && !firstSubmission && counts.drawn > 0)) {
             nextLog = now + 5_000_000_000L;
-            ModCore.info("[IR-Stock] requests=%d tracked=%d view=%d vanillaRange=%.0f near=%d culled=%d drawn=%d pending=%d failed=%d first=%s distance=%.1f reverse=%s texture=%s timed=%d held=%d",
-                    source.requests(), tracked.size(), source.cars.size(), vanillaRange, counts.near, counts.culled,
+            ModCore.info("[IR-Stock] requests=%d tracked=%d view=%d vanillaRange=%.0f start=%.1f near=%d culled=%d drawn=%d pending=%d failed=%d first=%s distance=%.1f reverse=%s texture=%s timed=%d held=%d",
+                    source.requests(), tracked.size(), source.cars.size(), vanillaRange, stockStart, counts.near, counts.culled,
                     counts.drawn, counts.pending, counts.failed, counts.definition, counts.distance, reverse, counts.texture, counts.timed, counts.held);
         }
         if (probe && counts.drawn > 0) firstSubmission = true;
@@ -131,7 +135,8 @@ public final class DistantStockRender {
             counts.culled++;
             return;
         }
-        if (StockPose.isNear(d2, vanillaRange, vanillaEligible)) {
+        double start = vanillaEligible ? stockStart : fallbackStart;
+        if (d2 < start * start) {
             counts.near++;
             return;
         }

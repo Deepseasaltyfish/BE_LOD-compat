@@ -172,6 +172,7 @@ final class DhRenderPass extends DhApiBeforeApplyShaderRenderEvent {
         return new ShaderTarget() {
             @Override public boolean bind() {
                 var viewModel = RenderSystem.getModelViewMatrix();
+                shader.safeGetUniform("RollingStock").set(1);
                 shader.safeGetUniform("ModelToWorld").set(model.set(viewModel).mulLocal(inverseView));
                 shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, viewModel,
                         RenderSystem.getProjectionMatrix(), Minecraft.getInstance().getWindow());
@@ -182,6 +183,7 @@ final class DhRenderPass extends DhApiBeforeApplyShaderRenderEvent {
             @Override public void unbind() {
                 shader.clear();
                 // The next draw may be the vanilla rail replay, with baked orientations.
+                shader.safeGetUniform("RollingStock").set(0);
                 shader.safeGetUniform("ModelToWorld").set(model.identity());
             }
         };

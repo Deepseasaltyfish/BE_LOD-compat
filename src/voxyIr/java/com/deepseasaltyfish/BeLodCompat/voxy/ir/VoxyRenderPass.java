@@ -141,6 +141,7 @@ final class VoxyRenderPass implements LodPipelineHooks.Renderer {
             }
             if (vehicles) {
                 try {
+                    shader.beginStock();
                     stock.draw(state, camera, reverse, mc.getTimer().getGameTimeDeltaPartialTick(false), models);
                 } catch (RuntimeException | LinkageError error) {
                     disableStock(error);

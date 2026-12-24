@@ -22,7 +22,7 @@ final class VoxyModelShader {
     private final Matrix4f inverseView = new Matrix4f(), model = new Matrix4f();
     private AbstractRenderPipeline owner;
     private Shader program;
-    private boolean patched;
+    private boolean patched, switchToStock;
     private int submissions;
 
     void reset() {
@@ -70,7 +70,13 @@ final class VoxyModelShader {
         inverseView.set(view.modelView).invert();
         program.bind();
         DistantShaders.uploadMatrixAt(0, view.MVP);
+        switchToStock = false;
+        if (!patched) glUniform1i(8, 0);
         return true;
+    }
+
+    void beginStock() {
+        switchToStock = !patched;
     }
 
     boolean bind(AbstractRenderPipeline pipeline, Viewport<?> view) {
@@ -81,6 +87,10 @@ final class VoxyModelShader {
         pipeline.setupAndBindOpaque(view);
         glViewport(0, 0, view.width, view.height);
         program.bind();
+        if (switchToStock) {
+            glUniform1i(8, 1);
+            switchToStock = false;
+        }
         // RenderContext.apply installs view * camera-relative model until the binding closes.
         DistantShaders.uploadMatrixAt(4, model.set(inverseView).mul(RenderSystem.getModelViewMatrix()));
         glBindTextureUnit(0, texture);

@@ -3,11 +3,13 @@ package com.deepseasaltyfish.BeLodCompat.ir.stock;
 /** Pure math checks: do not start Minecraft, open a world or require a GL context. */
 public final class StockSmoke {
     public static void main(String[] args) {
-        check(StockPose.isNear(73.3 * 73.3, 208, true), "tracked coach belongs to vanilla");
-        check(!StockPose.isNear(208 * 208, 208, true), "tracked car beyond terrain");
-        check(StockPose.isNear(24 * 24, 208, false), "near snapshot during tracking handoff");
-        check(!StockPose.isNear(80 * 80, 208, false), "shorter server tracking distance");
-        check(!StockPose.isNear(40 * 40, 64, false), "low view distance fallback");
+        double start = StockPose.lodStart(208, 80, true);
+        check(start == 166.4 && 73.3 < start && 180 > start, "tracked car overlap before fog");
+        check(StockPose.lodStart(208, 100, true) == 208, "no overlap");
+        check(StockPose.lodStart(208, 80, false) == 64, "snapshot during tracking handoff");
+        check(StockPose.lodStart(64, 80, false) == 32, "low view distance fallback");
+        check(StockPose.lodStart(208, 20, false) <= StockPose.lodStart(208, 20, true),
+                "losing the tracked entity must not delay the snapshot");
         var before = new StockPose(1, 8, -2, 179, -10, -5);
         var after = new StockPose(5, 10, 0, -179, 10, 3);
         var mid = after.interpolate(before, 0.5f);

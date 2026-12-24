@@ -44,14 +44,16 @@ public final class ConfigSmoke {
                     || first.getEnum("dh.debug", ModConfigs.DebugMode.class) != ModConfigs.DebugMode.PENDING
                     || first.getEnum("voxy.debug", ModConfigs.VoxyDebug.class) != ModConfigs.VoxyDebug.ALL
                     || !Boolean.TRUE.equals(first.get("littleTiles.zoomBoost")) || first.getInt("dh.detailDistance") != 0
+                    || first.getInt("ir.distantStockStartPercent") != 80
                     || first.getInt("ir.distantRailStartPercent") != 23 || first.getInt("voxy.detailDistance") != 384) throw new AssertionError("Legacy migration");
             Files.writeString(common, "[littleTiles]\ndetailMaxBoxes = 48\n");
-            Files.writeString(client, "[littleTiles]\nzoomBoost = false\n[voxy]\ndetailDistance = 256\ndebug = \"OFF\"\n[dh]\ndetailDistance = 192\ndebug = \"ALL\"\n");
+            Files.writeString(client, "[littleTiles]\nzoomBoost = false\n[voxy]\ndetailDistance = 256\ndebug = \"OFF\"\n[dh]\ndetailDistance = 192\ndebug = \"ALL\"\n[ir]\ndistantStockStartPercent = 72\n");
             var next = load(dir, ModConfig.Type.CLIENT);
             if (load(dir, ModConfig.Type.COMMON).getInt("littleTiles.detailMaxBoxes") != 48
                     || next.getEnum("dh.debug", ModConfigs.DebugMode.class) != ModConfigs.DebugMode.ALL
                     || next.getEnum("voxy.debug", ModConfigs.VoxyDebug.class) != ModConfigs.VoxyDebug.OFF
                     || !Boolean.FALSE.equals(next.get("littleTiles.zoomBoost")) || next.getInt("dh.detailDistance") != 192
+                    || next.getInt("ir.distantStockStartPercent") != 72
                     || next.getInt("voxy.detailDistance") != 256 || next.getInt("ir.distantRailStartPercent") != 50) throw new AssertionError("TOML precedence");
             System.out.println("Configuration smoke passed: common/client TOML, legacy migration, bounds and debug modes");
         } finally {
